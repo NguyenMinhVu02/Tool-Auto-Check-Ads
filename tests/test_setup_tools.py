@@ -142,3 +142,14 @@ class SetupToolsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JadxInstallTests(unittest.TestCase):
+    def test_pinned_release_is_downloaded_without_github_api(self):
+        with mock.patch.object(setup_tools, "_http_json") as api,                 mock.patch.object(setup_tools, "_install_archive") as install:
+            setup_tools.install_jadx(lambda _: None)
+        api.assert_not_called()
+        name, url, archive, _, digest = install.call_args.args
+        self.assertEqual((name, archive), ("jadx", f"jadx-{setup_tools.JADX_VERSION}.zip"))
+        self.assertTrue(url.startswith("https://github.com/skylot/jadx/releases/download/v"))
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")

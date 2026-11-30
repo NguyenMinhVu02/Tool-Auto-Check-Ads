@@ -272,14 +272,17 @@ def install_java(log):
     _install_archive("jdk", package["link"], package["name"], log, package.get("checksum"))
 
 
+# Pinned JADX release, downloaded straight from github.com. No GitHub API call: the API allows
+# only 60 requests/hour per IP and offices sharing one IP hit "403 rate limit exceeded".
+# To upgrade: change the version and copy the sha256 shown for the ZIP on the release page.
+JADX_VERSION = "1.5.7"
+JADX_SHA256 = "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3"
+
+
 def install_jadx(log):
-    release = _http_json("https://api.github.com/repos/skylot/jadx/releases/latest")
-    asset = next((a for a in release.get("assets", [])
-                  if a["name"].startswith("jadx-") and a["name"].endswith(".zip") and "gui" not in a["name"]), None)
-    if not asset:
-        raise RuntimeError("Không tìm thấy file JADX trong bản phát hành mới nhất")
-    digest = (asset.get("digest") or "").removeprefix("sha256:") or None
-    _install_archive("jadx", asset["browser_download_url"], asset["name"], log, digest)
+    name = f"jadx-{JADX_VERSION}.zip"
+    url = f"https://github.com/skylot/jadx/releases/download/v{JADX_VERSION}/{name}"
+    _install_archive("jadx", url, name, log, JADX_SHA256)
 
 
 def install_node(log):
