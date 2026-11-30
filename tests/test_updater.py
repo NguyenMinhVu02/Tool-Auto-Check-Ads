@@ -115,3 +115,35 @@ class ReleasePageFallbackTests(unittest.TestCase):
             release = updater.fetch_latest_release()
         self.assertEqual(release["tag_name"], "v0.3.0")
         self.assertTrue(release["assets"][0]["browser_download_url"].endswith("/v0.3.0/apk-audit-0.3.0.zip"))
+
+
+class RunningLauncherTests(unittest.TestCase):
+    """Windows locks the running ``apk-audit.exe``; the updater renames it so uv can write a new one."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.scripts = self.root / ".venv" / "Scripts"
+        self.scripts.mkdir(parents=True)
+        (self.scripts / "apk-audit.exe").write_bytes(b"old launcher")
+        (self.scripts / "python.exe").write_bytes(b"python")
+        (self.scripts / "apk-audit.exe.old-deadbeef").write_bytes(b"stale")
+
+    def test_launcher_is_moved_aside_and_stale_copies_removed(self):
+        moved = updater.Updater(self.root)._move_running_launchers(windows=True)
+        self.assertFalse((self.scripts / "apk-audit.exe").exists())
+        self.assertFalse((self.scripts / "apk-audit.exe.old-deadbeef").exists())
+        self.assertTrue((self.scripts / "python.exe").exists())
+        self.assertEqual(len(moved), 1)
+        self.assertEqual(moved[0][1].read_bytes(), b"old launcher")
+
+    def test_failed_sync_puts_launcher_back(self):
+        upd = updater.Updater(self.root)
+        moved = upd._move_running_launchers(windows=True)
+        upd._put_back_launchers(moved)
+        self.assertEqual((self.scripts / "apk-audit.exe").read_bytes(), b"old launcher")
+
+    def test_other_systems_leave_launcher_alone(self):
+        self.assertEqual(updater.Updater(self.root)._move_running_launchers(windows=False), [])
+        self.assertTrue((self.scripts / "apk-audit.exe").exists())

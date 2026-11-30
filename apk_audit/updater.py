@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from uuid import uuid4
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPO = "NguyenMinhVu02/Tool-Auto-Check-Ads"
@@ -205,11 +206,13 @@ class Updater:
             (work / asset["name"]).unlink(missing_ok=True)
         log("Đang cập nhật thư viện (uv sync)...")
         uv = shutil.which("uv") or str(Path.home() / ".local" / "bin" / ("uv.exe" if os.name == "nt" else "uv"))
+        renamed = self._move_running_launchers()
         done = subprocess.run([uv, "sync", "--project", str(self.root)], capture_output=True, text=True,
                               timeout=600, errors="replace")
         if done.returncode != 0:
             log((done.stderr or done.stdout)[-1500:])
             self._restore(work / "backup", log)
+            self._put_back_launchers(renamed)
             raise RuntimeError("uv sync lỗi, đã khôi phục bản cũ")
         shutil.rmtree(work, ignore_errors=True)
         try:
@@ -220,6 +223,41 @@ class Updater:
             pass
         log(f"Đã cập nhật lên bản {version}. Đang khởi động lại...")
         return version
+
+    def _move_running_launchers(self, windows=None):
+        """Rename the venv's ``apk-audit.exe`` before ``uv sync``.
+
+        The web server runs from that file, and Windows refuses to delete or overwrite
+        a running executable ("Access is denied"), but it does allow renaming it. uv can
+        then write the new launcher; the renamed copy is removed on the next update.
+        """
+        if not (os.name == "nt" if windows is None else windows):
+            return []
+        scripts = self.root / ".venv" / "Scripts"
+        for stale in scripts.glob("apk-audit*.exe.old-*"):
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+        renamed = []
+        for exe in scripts.glob("apk-audit*.exe"):
+            aside = exe.with_name(f"{exe.name}.old-{uuid4().hex[:8]}")
+            try:
+                exe.rename(aside)
+                renamed.append((exe, aside))
+            except OSError:
+                pass
+        return renamed
+
+    @staticmethod
+    def _put_back_launchers(renamed):
+        for exe, aside in renamed:
+            try:
+                if exe.exists():
+                    exe.unlink()
+                aside.rename(exe)
+            except OSError:
+                pass
 
     def _swap(self, source, backup, log):
         backup.mkdir(parents=True, exist_ok=True)
