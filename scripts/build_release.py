@@ -13,9 +13,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INCLUDE = ["apk_audit", "rulepacks", "installer", "pyproject.toml", "uv.lock", "README.md"]
+INCLUDE = ["apk_audit", "rulepacks", "installer", "pyproject.toml", "uv.lock", ".python-version", "README.md"]
 REQUIRED = ["apk_audit/web_assets/app.js", "installer/Cai-dat-Windows.bat",
-            "installer/Cai-dat-macOS.command", "installer/cai-dat-linux.sh", "uv.lock"]
+            "installer/Cai-dat-macOS.command", "installer/cai-dat-linux.sh", "uv.lock", ".python-version"]
 
 
 def version():

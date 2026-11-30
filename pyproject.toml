@@ -4,13 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "apk-audit"
-version = "0.3.1"
+version = "0.3.2"
 description = "Local APK audit framework with pluggable rule packs"
 requires-python = ">=3.11"
 dependencies = [
     "PyYAML>=6,<7",
     "openpyxl>=3.1,<4",
     "platformdirs>=4,<5",
+    "truststore>=0.10,<1",
 ]
 
 [project.optional-dependencies]
