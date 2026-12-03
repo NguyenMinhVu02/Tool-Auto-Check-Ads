@@ -13,6 +13,17 @@ export function setupSummary(status) {
     ready: Boolean(status?.ready),
     missingRequired: installAll,
     installAll,
+    aiMissing: !aiInstalled,
+    aiChoices: aiInstalled ? [] : items.filter((item) => item.ai && !item.installed).map((item) => item.id),
     needsLoginHint: items.some((item) => item.ai && item.installed && item.logged_in !== true),
+  };
+}
+
+// Audits need one AI CLI: say so before the user uploads an APK, not after it fails.
+export function aiGate(engines, loading) {
+  const ready = (engines || []).some((item) => item.installed);
+  return {
+    blocked: !loading && !ready,
+    message: 'Máy chưa có AI để kiểm tra. Cần cài và đăng nhập ít nhất 1 trong 2: Claude CLI hoặc Codex CLI.',
   };
 }

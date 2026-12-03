@@ -1,7 +1,9 @@
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
+import time
 import unittest
 
 os.environ['APK_AUDIT_CODEX_MODEL'] = 'gpt-6-sol'  # fake CLIs cannot answer `codex debug models`
@@ -10,21 +12,81 @@ from unittest.mock import patch
 from apk_audit.engines import CodexEngine
 
 
+def fake_cli(directory, name, body):
+    """Fake CLI chạy được trên Windows (file .cmd gọi Python, như codex.cmd thật) lẫn POSIX."""
+    directory = Path(directory)
+    (directory / f'{name}.py').write_text(body, encoding='utf-8')
+    if os.name == 'nt':
+        (directory / f'{name}.cmd').write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n', encoding='utf-8')
+    else:
+        launcher = directory / name
+        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/{name}.py" "$@"\n')
+        launcher.chmod(0o755)
+
+
+def on_path(directory):
+    return {'PATH': f"{directory}{os.pathsep}{os.environ['PATH']}"}
+
+
+def process_alive(pid):
+    if os.name == 'nt':
+        import subprocess
+        listed = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH'], capture_output=True, text=True).stdout
+        return str(pid) in listed
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class CodexEngineTests(unittest.TestCase):
+    def test_reads_json_stream_from_pipe_on_every_platform(self):
+        # Windows select() only accepts sockets: reading the CLI pipe must not depend on it.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fake_cli(root, 'codex', '''import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+sys.stdin.read()
+Path(args[args.index('--output-last-message') + 1]).write_text(json.dumps({'rule_id': 'R', 'status': 'PASS'}))
+print(json.dumps({'type': 'item.started', 'item': {'type': 'command_execution', 'command': 'rg load'}}), flush=True)
+print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 5, 'output_tokens': 1}}), flush=True)
+''')
+            tools = type('Tools', (), {'root': root})()
+            with patch.dict(os.environ, on_path(root)):
+                result = CodexEngine().run_agent('RULE', tools, 3, timeout=30)
+            self.assertEqual(json.loads(result.text)['status'], 'PASS')
+            self.assertEqual((result.tool_calls, result.usage['input_tokens']), (1, 5))
+
+    def test_timeout_stops_silent_cli_and_temp_files_are_released(self):
+        # Killing only the launcher leaves the real CLI holding codex.stderr (WinError 32 on Windows).
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fake_cli(root, 'codex', 'import os, sys, time\nfrom pathlib import Path\n'
+                                    'Path(sys.argv[0]).with_name("pid.txt").write_text(str(os.getpid()))\n'
+                                    'sys.stdin.read()\ntime.sleep(60)\n')
+            tools = type('Tools', (), {'root': root})()
+            started = time.monotonic()
+            with patch.dict(os.environ, on_path(root)):
+                with self.assertRaisesRegex(Exception, 'quá thời gian chờ'):
+                    CodexEngine().run_agent('RULE', tools, 3, timeout=3)
+            self.assertLess(time.monotonic() - started, 30)
+            self.assertFalse(process_alive(int((root / 'pid.txt').read_text())))
+
+
     def test_budget_stop_preserves_bounded_completed_reads_for_followup(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            executable = root / 'codex'
-            executable.write_text('''#!/usr/bin/env python3
+            fake_cli(root, 'codex', '''#!/usr/bin/env python3
 import json, sys
 sys.stdin.read()
 print(json.dumps({'type':'item.started','item':{'type':'command_execution'}}), flush=True)
 print(json.dumps({'type':'item.completed','item':{'type':'command_execution','command':'read Flow.java','aggregated_output':'source line\\n' * 2000}}), flush=True)
 print(json.dumps({'type':'item.started','item':{'type':'command_execution'}}), flush=True)
 ''')
-            executable.chmod(0o755)
             tools = type('Tools', (), {'root': root})()
-            with patch.dict(os.environ, {'PATH': f"{root}:{os.environ['PATH']}"}):
+            with patch.dict(os.environ, on_path(root)):
                 result = CodexEngine().run_agent('TEST_RULE', tools, 1, timeout=5)
             self.assertTrue(result.exhausted_budget)
             self.assertEqual(result.text, '')
@@ -35,8 +97,7 @@ print(json.dumps({'type':'item.started','item':{'type':'command_execution'}}), f
     def test_cli_pins_sol_medium_read_only_and_returns_structured_verdict(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            executable = root / "codex"
-            executable.write_text('''#!/usr/bin/env python3
+            fake_cli(root, 'codex', '''#!/usr/bin/env python3
 import json
 from pathlib import Path
 import sys
@@ -62,9 +123,8 @@ print(json.dumps({'type': 'thread.started', 'thread_id': 'abc-123'}), flush=True
 print(json.dumps({'type': 'item.started', 'item': {'type': 'command_execution'}}), flush=True)
 print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 7, 'output_tokens': 2}}), flush=True)
 ''')
-            executable.chmod(0o755)
             tools = type("FakeTools", (), {"root": root})()
-            with patch.dict(os.environ, {"PATH": f"{root}:{os.environ['PATH']}"}):
+            with patch.dict(os.environ, on_path(root)):
                 result = CodexEngine().run_agent('{"rule_id":"TEST_RULE"}', tools, 2, timeout=5)
             self.assertEqual(json.loads(result.text)["status"], "UNKNOWN")
             self.assertEqual(result.tool_calls, 1)
@@ -75,25 +135,22 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 7, 'output
     def test_quota_error_from_json_stream_is_reported(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            executable = root / 'codex'
-            executable.write_text('''#!/usr/bin/env python3
+            fake_cli(root, 'codex', '''#!/usr/bin/env python3
 import json, sys
 sys.stdin.read()
 print(json.dumps({'type':'error','message':"You've hit your usage limit. Try again at 7:10 PM."}), flush=True)
 print(json.dumps({'type':'turn.failed','error':{'message':"You've hit your usage limit. Try again at 7:10 PM."}}), flush=True)
 sys.exit(1)
 ''')
-            executable.chmod(0o755)
             tools = type('Tools', (), {'root': root})()
-            with patch.dict(os.environ, {'PATH': f"{root}:{os.environ['PATH']}"}):
+            with patch.dict(os.environ, on_path(root)):
                 with self.assertRaisesRegex(Exception, 'usage limit.*7:10 PM'):
                     CodexEngine().run_agent('TEST_RULE', tools, 2, timeout=5)
 
     def test_resume_continues_session_read_only_from_workspace_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            executable = root / 'codex'
-            executable.write_text('''#!/usr/bin/env python3
+            fake_cli(root, 'codex', '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
@@ -106,9 +163,8 @@ Path(args[args.index('--output-last-message') + 1]).write_text(json.dumps({'rule
 print(json.dumps({'type': 'thread.started', 'thread_id': 'abc-123'}), flush=True)
 print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 3, 'output_tokens': 1}}), flush=True)
 ''')
-            executable.chmod(0o755)
             tools = type('Tools', (), {'root': root})()
-            with patch.dict(os.environ, {'PATH': f"{root}:{os.environ['PATH']}"}):
+            with patch.dict(os.environ, on_path(root)):
                 result = CodexEngine().run_agent('FOLLOWUP', tools, 2, timeout=5, resume='abc-123')
             self.assertEqual((result.session_id, result.usage['input_tokens']), ('abc-123', 3))
             home = root / 'home' / 'sessions' / '2026' / '10'
@@ -148,10 +204,11 @@ class CodexModelSelectionTests(unittest.TestCase):
     def test_reads_model_list_from_cli(self):
         from apk_audit import engines
         with tempfile.TemporaryDirectory() as temp:
-            fake = Path(temp) / 'codex'
-            fake.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps({'models':[{'slug':'gpt-6.3-sol','visibility':'list'},{'slug':'gpt-hidden-sol','visibility':'hide'}]}))\n")
-            fake.chmod(0o755)
+            # The real CLI prints UTF-8 descriptions; "”" (bytes e2 80 9d) is undecodable in cp1252.
+            fake_cli(temp, 'codex', "import json, sys\nsys.stdout.buffer.write(json.dumps({'models':["
+                     "{'slug':'gpt-6.3-sol','visibility':'list','description':'Model “nhanh”'},"
+                     "{'slug':'gpt-hidden-sol','visibility':'hide'}]}, ensure_ascii=False).encode('utf-8'))\n")
             engines._codex_models_cache.update(at=0.0, models=None)
-            with patch.dict(os.environ, {'PATH': f"{temp}:{os.environ['PATH']}"}):
+            with patch.dict(os.environ, on_path(temp)):
                 self.assertEqual(engines.codex_models(), ['gpt-6.3-sol'])
             engines._codex_models_cache.update(at=0.0, models=None)

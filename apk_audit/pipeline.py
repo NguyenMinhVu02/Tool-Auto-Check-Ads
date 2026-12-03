@@ -34,7 +34,7 @@ from .report import write_report
 from .rules.engine import evaluate_static
 from .rules.loader import load_pack
 from .tools import WorkspaceTools
-from .unpack import unpack
+from .unpack import WorkspaceHash, unpack
 from .utils import write_json, source_files
 from .verdict_cache import VerdictCache, verdict_record, valid_record
 
@@ -168,7 +168,9 @@ def run(target, *, rules=None, out=None, engine="codex", only=None, cache_dir=No
     workspace, source = prepare(target, cache_dir, no_cache, provider)
     phase("facts")
     workspace_files = list(source_files(workspace))
-    facts = build_facts(workspace, source, pack.extract, files=workspace_files).to_dict()
+    stored_hash = WorkspaceHash(workspace, workspace_files)
+    facts = build_facts(workspace, source, pack.extract, files=workspace_files, content_hash=stored_hash.known).to_dict()
+    stored_hash.remember(facts["workspace"]["content_sha256"])
     output = Path(out or Path("out") / facts["workspace"]["content_sha256"][:12]).resolve()
     if output == workspace or output.is_relative_to(workspace):
         raise AuditError("Thư mục out phải nằm ngoài workspace đầu vào")
@@ -181,7 +183,7 @@ def run(target, *, rules=None, out=None, engine="codex", only=None, cache_dir=No
     write_json(output / "inventory.json", inventory)
     tools = WorkspaceTools(workspace, facts, files=workspace_files)
     write_json(output / "xref_index.json", tools.xref_index)
-    phase("index", public=False)
+    phase("index")  # public: on big APKs this takes minutes and the UI must not look stuck at "facts"
     source_index = SourceIndex.build(workspace, facts["workspace"]["content_sha256"], cache_path(cache_dir))
     cache = VerdictCache(cache_path(cache_dir))
     scoped_index = ScopedIndex(cache_path(cache_dir))

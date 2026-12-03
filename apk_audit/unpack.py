@@ -7,7 +7,45 @@ import zipfile
 from .config import find_jadx
 from .errors import AuditError
 from .fetch import validate_archive
-from .utils import write_json
+from .utils import digest_json, write_json
+
+
+class WorkspaceHash:
+    """Content hash of a JADX workspace from the unpack cache, kept in its current.json.
+
+    A cached workspace never changes, so hashing its ~40k files on every audit is wasted reading
+    (slow on Windows, where each first open is antivirus-scanned). A size/mtime fingerprint
+    detects any later edit, and then ``known`` is None so the hash is computed again. Workspaces
+    the unpack cache does not own are always hashed and nothing is stored for them.
+    """
+
+    def __init__(self, workspace, files):
+        workspace = Path(workspace).resolve()
+        self.marker = workspace.parent / "current.json"
+        self.saved = self.fingerprint = self.known = None
+        try:
+            saved = json.loads(self.marker.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(saved, dict) or saved.get("directory") != workspace.name:
+            return
+        stats = []
+        for path in files:
+            info = path.stat()
+            stats.append((path.relative_to(workspace).as_posix(), info.st_size, info.st_mtime_ns))
+        self.saved, self.fingerprint = saved, digest_json(stats)
+        content = saved.get("content") if isinstance(saved.get("content"), dict) else {}
+        if content.get("fingerprint") == self.fingerprint and content.get("sha256"):
+            self.known = content["sha256"]
+
+    def remember(self, sha):
+        if self.saved is None or sha == self.known:
+            return
+        try:
+            write_json(self.marker, {**self.saved, "content": {"fingerprint": self.fingerprint, "sha256": sha}})
+        except OSError:
+            pass  # only an optimisation: the next audit hashes again
+
 
 def unpack(archive, cache_dir, refresh=False):
     archive = Path(archive).resolve()

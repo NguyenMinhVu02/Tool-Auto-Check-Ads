@@ -3,6 +3,8 @@ import csv
 import io
 from html import escape
 
+from .marketing import REQUIREMENT_ICONS, REQUIREMENT_LEGEND
+
 CSS = """
 :root{--bg:#f5f7fb;--card:#fff;--text:#1d2939;--muted:#667085;--line:#dbe4f0;--ok:#12a26b;--issue:#d92d20;--check:#dc8a05;--skip:#98a2b3}
 @media (prefers-color-scheme:dark){:root{--bg:#10151f;--card:#18202c;--text:#e6ebf2;--muted:#9aa6b8;--line:#2a3547}}
@@ -48,6 +50,9 @@ def _marketing(m):
         table = ('<table><tr><th>File</th><th>Vị trí</th><th>Trường</th><th>Cần là</th><th>Đang là</th></tr>' + rows + '</table>') if rows else ''
         out.append(f"<div class=\"card {escape(check['level'])}\"><h3>{escape(check['title'])} {_tag(check['level'], check['label'])}</h3>"
                    f"<div>{escape(check['explanation'])}</div>{table}</div>")
+    if any(screen.get('requirements') for screen in m.get('screens', [])):
+        items = ' · '.join(f'{REQUIREMENT_ICONS[status]} {escape(label)}' for status, label in REQUIREMENT_LEGEND)
+        out.append(f'<p class="muted"><b>Chú thích:</b> {items}</p>')
     for screen in m.get('screens', []):
         rows = ''.join(
             f"<tr class=\"{'bad' if p['problem'] else ''}\"><td><code>{escape(p['name'])}</code></td><td>{escape(p['ad_type'])}</td>"
@@ -60,8 +65,7 @@ def _marketing(m):
             tag = '' if logic.get('verified') else ' <span class="muted">(chưa xác minh đủ)</span>'
             logic_html = (f"<p><b>Logic hiện tại</b>{tag}<br>Tải quảng cáo: {escape(logic.get('load') or '—')}"
                           f"<br>Hiển thị: {escape(logic.get('show') or '—')}</p>")
-        icons = {'ok': '✅', 'issue': '❌', 'unknown': '❔', 'na': '➖'}
-        checks = ''.join(f"<li>{icons.get(r['status'], '❔')} {escape(r['text'])}"
+        checks = ''.join(f"<li>{REQUIREMENT_ICONS.get(r['status'], '❔')} {escape(r['text'])}"
                          + (f" <span class=\"muted\">— {escape(r['note'])}</span>" if r['note'] else '') + '</li>'
                          for r in screen.get('requirements', []))
         checks_html = f'<p><b>Đã đúng yêu cầu chưa?</b></p><ul>{checks}</ul>' if checks else ''

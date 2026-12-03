@@ -151,6 +151,7 @@ footer{text-align:center;color:#6f7f99;font-size:10px;padding-top:10px}
 .screen-requirements ul{margin:4px 0 0;padding-left:0;list-style:none}
 .screen-requirements li{padding:2px 0}
 .req-issue{color:#ff8a8a}
+.requirement-legend{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:8px 12px;border:1px solid rgba(255,255,255,.08);border-radius:8px;font-size:13px}
 
 /* Interactive background (three.js) and glass surfaces */
 body{background:radial-gradient(1200px 600px at 15% -10%,#16294d 0%,transparent 60%),linear-gradient(160deg,#0a111f 0%,#0b1220 55%,#0d1526 100%) fixed}

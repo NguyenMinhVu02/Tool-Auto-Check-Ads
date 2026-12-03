@@ -31,6 +31,13 @@ CONFIG_CHECKS = (
     ('ADS_UNINSTALL_SETUP', 'Shortcut Uninstall, màn xác nhận gỡ và màn khảo sát'),
 )
 REQUIREMENT_ICONS = {'ok': '✅', 'issue': '❌', 'unknown': '❔', 'na': '➖'}
+# Same wording as frontend/src/requirementLegend.js.
+REQUIREMENT_LEGEND = [
+    ('ok', 'Đạt: có mã đúng yêu cầu, kèm dẫn chứng file/dòng'),
+    ('issue', 'Lỗi: có dẫn chứng mã làm sai yêu cầu'),
+    ('unknown', 'Chưa kiểm được: AI chưa chạy hoặc chưa đủ bằng chứng, không có nghĩa là app sai'),
+    ('na', 'Không áp dụng cho app này'),
+]
 VERDICTS = {status: (STATUS_LEVELS[status], label) for status, label in STATUS_LABELS.items()}
 
 

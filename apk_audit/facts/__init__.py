@@ -28,11 +28,11 @@ def build_xrefs(root, files=None):
                 index.setdefault(owner, []).append(item)
     return index
 
-def build_facts(workspace, source=None, extract=None, files=None):
+def build_facts(workspace, source=None, extract=None, files=None, content_hash=None):
+    """``content_hash``: the workspace hash when already known (unpack cache), so files are not hashed again."""
     root = Path(workspace).resolve()
     extract = extract or {}
     files = list(source_files(root) if files is None else files)
-    content_hash = digest_json([(p.relative_to(root).as_posix(), digest_file(p)) for p in files])
     facts = Facts(generated_at=datetime.now(timezone.utc).isoformat(), tool_versions={"apk_audit": "0.1.0"},
                   source=dict(source or {}), workspace={"root": str(root), "sources_dir": "sources", "smali_dir": "smali", "resources_dir": "resources", "file_count": len(files), "content_sha256": content_hash})
     facts.source.setdefault("sha256", None)
@@ -45,8 +45,13 @@ def build_facts(workspace, source=None, extract=None, files=None):
         facts.source[key] = facts.manifest.get(key) or facts.source.get(key)
     facts.assets, warnings = extract_assets(root, files=files)
     facts.warnings.extend(warnings)
-    facts.strings, warnings = extract_strings(root, extract, files=files)
+    digests = {} if content_hash is None else None
+    facts.strings, warnings = extract_strings(root, extract, files=files, digests=digests)
     facts.warnings.extend(warnings)
+    if content_hash is None:
+        # Text files were hashed during the strings scan (one read); only the rest is read here.
+        facts.workspace["content_sha256"] = digest_json(
+            [(p.relative_to(root).as_posix(), digests.get(p) or digest_file(p)) for p in files])
     java = [p for p in files if p.suffix == ".java" and p.relative_to(root).parts[0] == "sources"]
     ratio = sum(len(p.stem) <= 2 for p in java) / len(java) if java else None
     facts.code_index = {"class_count": len(java), "obfuscation_ratio": ratio, "obfuscated": None,

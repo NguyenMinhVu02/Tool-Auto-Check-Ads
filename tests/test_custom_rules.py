@@ -441,6 +441,65 @@ class CaseListStaticTests(unittest.TestCase):
         self.assertEqual(finding.status, 'FAIL')
         self.assertIn('shortcut', finding.reasoning)
 
+    # Exactly how JADX writes res/xml/shortcuts.xml: one attribute per line after the tag name.
+    JADX_SHORTCUTS = '''<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/ic_shortcut_ai_chat"
+        android:shortcutId="ai_chat"
+        android:shortcutShortLabel="@string/shortcut_ai_chat_short">
+        <intent
+            android:targetClass="com.app.SplashActivity"/>
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/ic_shortcut_uninstall"
+        android:shortcutId="uninstall"
+        android:shortcutShortLabel="@string/shortcut_uninstall_short">
+        <intent
+            android:targetClass="com.app.SplashActivity">
+            <extra
+                android:name="from_shortcut"
+                android:value="ACTION_OPEN_UNINSTALL"/>
+        </intent>
+    </shortcut>
+</shortcuts>
+'''
+
+    def test_uninstall_static_shortcut_in_jadx_xml_passes(self):
+        self.write('resources/res/xml/shortcuts.xml', self.JADX_SHORTCUTS)
+        self.write('sources/com/app/Main.java', 'class Main {}\n')
+        finding = self.run_check('uninstall_setup', self.manifest('ConfirmUninstallActivity', 'SurveyActivity'))
+        self.assertEqual(finding.status, 'PASS', finding.reasoning)
+        self.assertEqual(finding.evidence[0]['file'], 'resources/res/xml/shortcuts.xml')
+        self.assertEqual(finding.evidence[0]['line'], 11)
+        self.assertIn('ic_shortcut_uninstall', finding.evidence[0]['excerpt'])
+
+    def test_uninstall_requires_the_uninstall_shortcut_not_any_shortcut(self):
+        self.write('resources/res/xml/shortcuts.xml', self.JADX_SHORTCUTS.split('    <shortcut\n        android:icon="@drawable/ic_shortcut_uninstall"')[0] + '</shortcuts>\n')
+        self.write('sources/com/app/Main.java', 'class Main {}\n')
+        finding = self.run_check('uninstall_setup', self.manifest('ConfirmUninstallActivity', 'SurveyActivity'))
+        self.assertEqual(finding.status, 'FAIL')
+        self.assertIn('Uninstall', finding.reasoning)
+
+    def test_uninstall_code_shortcut_evidence_is_the_uninstall_one(self):
+        self.write('sources/com/app/Ext.java', '\n'.join([
+            'void publish(Context context) {',
+            '    ShortcutInfoCompat.Builder icon = new ShortcutInfoCompat.Builder(context, "keypad").setShortLabel(context.getString(R.string.tab_dialer));',
+            '    list.add(icon.build());',
+            '    ShortcutInfoCompat.Builder icon4 = new ShortcutInfoCompat.Builder(context, "main_id")',
+            '        .setShortLabel(context.getString(R.string.txt_uninstall));',
+            '}']) + '\n')
+        finding = self.run_check('uninstall_setup', self.manifest('ConfirmUninstallActivity', 'SurveyActivity'))
+        self.assertEqual(finding.status, 'PASS', finding.reasoning)
+        self.assertEqual((finding.evidence[0]['file'], finding.evidence[0]['line']), ('sources/com/app/Ext.java', 5))
+
+    def test_uninstall_shortcut_not_found_in_obfuscated_code_is_unknown(self):
+        for name in 'abcdefgh':
+            self.write(f'sources/com/app/{name}.java', f'class {name} {{}}\n')
+        finding = self.run_check('uninstall_setup', self.manifest('ConfirmUninstallActivity', 'SurveyActivity'))
+        self.assertEqual(finding.status, 'UNKNOWN')
+        self.assertEqual(finding.reason, 'obfuscated')
+
     def test_uninstall_missing_survey_screen_fails(self):
         self.write('sources/com/app/S.java', 'new ShortcutInfo.Builder(context, "uninstall");\n')
         finding = self.run_check('uninstall_setup', self.manifest('ConfirmUninstallActivity'))

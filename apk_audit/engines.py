@@ -1,10 +1,11 @@
 import json
 import os
+import queue
 import re
-import selectors
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Protocol
@@ -51,8 +52,9 @@ def codex_models(ttl=300):
     binary = shutil.which("codex")
     if binary:
         try:
+            # Explicit UTF-8: Windows would decode with the ANSI code page (cp1252) and fail.
             done = subprocess.run([binary, "debug", "models"], capture_output=True, text=True, timeout=20,
-                                  stdin=subprocess.DEVNULL)
+                                  encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
             data = json.loads(done.stdout) if done.returncode == 0 else []
             items = data.get("models", []) if isinstance(data, dict) else data
             models = [item["slug"] for item in items if isinstance(item, dict) and item.get("slug")
@@ -121,7 +123,8 @@ class CodexEngine:
             path.unlink(missing_ok=True)
 
     def _run_structured(self, instruction, tools, schema, max_tool_calls, timeout, session=None, persist=False):
-        with tempfile.TemporaryDirectory(prefix="apk-audit-codex-") as temp:
+        # ignore_cleanup_errors: a leftover handle must not turn a finished verdict into an engine error.
+        with tempfile.TemporaryDirectory(prefix="apk-audit-codex-", ignore_cleanup_errors=True) as temp:
             schema_path = Path(temp) / "verdict.schema.json"
             result_path = Path(temp) / "verdict.json"
             stderr_path = Path(temp) / "codex.stderr"
@@ -147,8 +150,7 @@ class CodexEngine:
                     process.stdin.close()
                     calls, events, exhausted = self._collect(process, max_tool_calls, timeout)
                 finally:
-                    if process.poll() is None:
-                        process.kill()
+                    stop_process_tree(process)
                     process.wait()
                     process.stdout.close()
             usage = next((event['usage'] for event in reversed(events) if isinstance(event.get('usage'), dict)), {})
@@ -169,64 +171,79 @@ class CodexEngine:
 
     @staticmethod
     def _collect(process, max_tool_calls, timeout):
-        selector = selectors.DefaultSelector()
-        selector.register(process.stdout, selectors.EVENT_READ)
+        # A reader thread + queue works on every OS. selectors/select() only accepts sockets on
+        # Windows, so the previous loop failed with WinError 10038 on the very first read.
+        lines = queue.Queue()
+
+        def pump():
+            try:
+                for line in iter(process.stdout.readline, b""):
+                    lines.put(line)
+            except (OSError, ValueError):
+                pass  # pipe closed after the process was stopped
+            finally:
+                lines.put(None)
+
+        threading.Thread(target=pump, daemon=True).start()
         deadline = time.monotonic() + timeout
-        buffer = b""
         calls = 0
         events = []
-        exhausted = False
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise agent_error("Codex CLI quá thời gian chờ", calls)
+            try:
+                line = lines.get(timeout=remaining)
+            except queue.Empty as exc:
+                raise agent_error("Codex CLI quá thời gian chờ", calls) from exc
+            if line is None:
+                return calls, events, False
+            try:
+                event = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type", "")
+            item_type = event.get("item", {}).get("type", "") if isinstance(event.get("item"), dict) else ""
+            if kind == "item.started" and item_type in {"command_execution", "mcp_tool_call", "web_search"}:
+                calls += 1
+                item = event["item"]
+                report_activity(tool_calls=calls, command=str(item.get("command") or item.get("tool") or item.get("query") or item_type)[:300])
+                if calls > max_tool_calls:
+                    stop_process_tree(process)
+                    return calls, events, True
+            if kind == "thread.started" and event.get("thread_id"):
+                events.append({"type": kind, "thread_id": str(event["thread_id"])})
+            if kind == "turn.completed" and isinstance(event.get("usage"), dict):
+                events.append({"type": kind, "usage": event["usage"]})
+            if kind == 'item.completed' and item_type == 'command_execution':
+                item = event['item']
+                retain_source_read(events, item.get('command', ''), item.get('aggregated_output', ''))
+            if kind == 'item.completed' and item_type == 'mcp_tool_call':
+                item = event['item']
+                retain_source_read(events, item.get('tool', ''), json.dumps(item.get('result', {}), ensure_ascii=False))
+            if kind in {"turn.failed", "error"}:
+                error = event.get("error") if isinstance(event.get("error"), dict) else {}
+                events.append({"type": kind, "message": str(event.get("message") or error.get("message") or "")[:500]})
+
+
+def stop_process_tree(process):
+    """Stop a CLI and the processes it started.
+
+    On Windows ``codex`` may be a ``.cmd`` launcher or spawn helpers; ``Popen.kill`` ends only
+    the parent, and the survivors keep the temp files open (WinError 32 on cleanup).
+    """
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
         try:
-            while selector.get_map():
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise agent_error("Codex CLI quá thời gian chờ", calls)
-                ready = selector.select(min(remaining, 1))
-                if not ready:
-                    continue
-                chunk = os.read(process.stdout.fileno(), 65536)
-                if not chunk:
-                    selector.unregister(process.stdout)
-                    break
-                buffer += chunk
-                while b"\n" in buffer:
-                    line, buffer = buffer.split(b"\n", 1)
-                    try:
-                        event = json.loads(line)
-                    except (ValueError, UnicodeDecodeError):
-                        continue
-                    if not isinstance(event, dict):
-                        continue
-                    kind = event.get("type", "")
-                    item_type = event.get("item", {}).get("type", "") if isinstance(event.get("item"), dict) else ""
-                    if kind == "item.started" and item_type in {"command_execution", "mcp_tool_call", "web_search"}:
-                        calls += 1
-                        item = event["item"]
-                        report_activity(tool_calls=calls, command=str(item.get("command") or item.get("tool") or item.get("query") or item_type)[:300])
-                        if calls > max_tool_calls:
-                            exhausted = True
-                            process.kill()
-                            break
-                    if kind == "thread.started" and event.get("thread_id"):
-                        events.append({"type": kind, "thread_id": str(event["thread_id"])})
-                    if kind == "turn.completed" and isinstance(event.get("usage"), dict):
-                        events.append({"type": kind, "usage": event["usage"]})
-                    if kind == 'item.completed' and item_type == 'command_execution':
-                        item = event['item']
-                        retain_source_read(events, item.get('command', ''), item.get('aggregated_output', ''))
-                    if kind == 'item.completed' and item_type == 'mcp_tool_call':
-                        item = event['item']
-                        retain_source_read(events, item.get('tool', ''), json.dumps(item.get('result', {}), ensure_ascii=False))
-                    if kind in {"turn.failed", "error"}:
-                        error = event.get("error") if isinstance(event.get("error"), dict) else {}
-                        events.append({"type": kind, "message": str(event.get("message") or error.get("message") or "")[:500]})
-                    if exhausted:
-                        break
-                if exhausted:
-                    break
-        finally:
-            selector.close()
-        return calls, events, exhausted
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=30,
+                           stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if process.poll() is None:
+        process.kill()
 
 def detect_engines():
     """Only the AI CLIs installed on this machine; one CLI means no choice to make."""

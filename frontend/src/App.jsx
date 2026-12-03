@@ -5,6 +5,8 @@ import { useTabIndicator } from './tabIndicator';
 import { PointerField } from './PointerField';
 import { pageFromHash, pages } from './pages';
 import SetupPanel from './SetupPanel';
+import { REQUIREMENT_ICONS, REQUIREMENT_LEGEND } from './requirementLegend';
+import { aiGate } from './setupStatus';
 import UpdatePanel, { UpdateBanner, useUpdater } from './UpdatePanel';
 import {
   Alert, Button, Card, Collapse, Empty, Layout, List, Progress, Space,
@@ -26,6 +28,7 @@ const stageLabels = {
   documents: 'Đọc tài liệu đối chiếu',
   unpack: 'Giải mã APK',
   facts: 'Trích xuất dữ liệu',
+  index: 'Lập chỉ mục mã nguồn',
   rules: 'Đối chiếu quy tắc',
   report: 'Tạo báo cáo',
 };
@@ -33,7 +36,7 @@ const steps = [
   { title: 'Tiếp nhận', description: 'APK / XAPK / APKM' },
   { title: 'Tài liệu', description: 'ADS SCRIPTS & working file' },
   { title: 'Giải mã', description: 'jadx workspace' },
-  { title: 'Trích xuất', description: 'Manifest & facts' },
+  { title: 'Trích xuất', description: 'Manifest, facts & chỉ mục mã' },
   { title: 'Đối chiếu', description: 'Các rule ads' },
   { title: 'Báo cáo', description: 'JSON & Markdown' },
 ];
@@ -174,7 +177,6 @@ function elapsed(since, now) {
 }
 
 const fmtTokens = (value) => (value >= 1000 ? `${(value / 1000).toFixed(value >= 100000 ? 0 : 1)}K` : String(value || 0));
-const requirementIcons = { ok: '✅', issue: '❌', unknown: '❔', na: '➖' };
 const levelTags = { ok: 'success', issue: 'error', check: 'warning', skip: 'default' };
 
 function idProblemText(data) {
@@ -229,6 +231,10 @@ function MarketingSummary({ data, jobId }) {
                 ]} />}
             </Space>} />
         ))}
+        <div className="requirement-legend" aria-label="Chú thích dấu kiểm">
+          <Text strong>Chú thích:</Text>
+          {REQUIREMENT_LEGEND.map((item) => <span key={item.status}><span className="req-icon">{item.icon}</span> {item.label}</span>)}
+        </div>
         <div className="marketing-grid">
           {data.screens.map((screen) => (
             <div className={`marketing-screen level-${screen.level}`} key={screen.key}>
@@ -246,7 +252,7 @@ function MarketingSummary({ data, jobId }) {
               {screen.requirements?.length > 0 && <div className="screen-requirements">
                 <Text strong>Đã đúng yêu cầu chưa?</Text>
                 <ul>{screen.requirements.map((item, index) => <li key={index} className={`req-${item.status}`}>
-                  <span className="req-icon">{requirementIcons[item.status] || '❔'}</span> {item.text}{item.note && <Text type="secondary"> — {item.note}</Text>}
+                  <span className="req-icon">{REQUIREMENT_ICONS[item.status] || '❔'}</span> {item.text}{item.note && <Text type="secondary"> — {item.note}</Text>}
                 </li>)}</ul>
               </div>}
               {screen.placements.length > 0 && <Table size="small" pagination={false} rowKey="name" scroll={{ x: 'max-content' }} dataSource={screen.placements}
@@ -653,7 +659,9 @@ export default function App() {
     : ads || working
       ? 'Mới có một file. Lượt kiểm tra sẽ bỏ qua cả hai tài liệu.'
       : 'Không bắt buộc. Có thể kiểm tra APK mà không kèm tài liệu.';
-  const currentStep = stage === 'done' ? steps.length : Math.max(0, stageOrder.indexOf(stage));
+  // 'index' (lập chỉ mục mã) thuộc bước Trích xuất trên thanh tiến độ.
+  const noAi = aiGate(engines, enginesLoading || Boolean(engineError));
+  const currentStep = stage === 'done' ? steps.length : Math.max(0, stageOrder.indexOf(stage === 'index' ? 'facts' : stage));
   const tabState = busy ? 'running' : job?.state === 'awaiting_confirmation' ? 'waiting' : job?.state === 'error' ? 'error' : report && stage === 'done' ? 'done' : 'idle';
   const tabLabel = busy && stage === 'rules' && job?.rule_total ? `${job.rule_completed || 0}/${job.rule_total}` : busy ? (stageLabels[stage] || '') : '';
   useTabIndicator(tabState, tabLabel);
@@ -704,6 +712,9 @@ export default function App() {
         </>}
 
         {page === 'audit' && <>
+        {noAi.blocked && <Alert className="setup-banner" type="error" showIcon message={noAi.message}
+          description="Chưa thể bắt đầu kiểm tra. Mở Thiết lập máy, bấm Cài Claude CLI hoặc Codex CLI, đăng nhập, rồi quay lại bấm Phát hiện lại."
+          action={<Space direction="vertical"><Button size="small" type="primary" onClick={() => navigate('setup')}>Cài AI ngay</Button><Button size="small" onClick={refreshEngines} loading={enginesLoading}>Phát hiện lại</Button></Space>} />}
         <header className="page-header">
           <div><Text className="eyebrow">KIỂM TRA MỚI</Text><Title level={2}>Kiểm tra tích hợp Ads</Title><Text type="secondary">Kiểm tra logic quảng cáo trong ứng dụng Android bằng Codex hoặc Claude CLI.</Text></div>
         </header>
@@ -741,7 +752,7 @@ export default function App() {
           </div>
           <Checkbox className="cross-flow-option" checked={fullScope} disabled={busy} onChange={(event) => setFullScope(event.target.checked)}><b>Kiểm đầy đủ cho dev</b><br /><Text type="secondary">Thêm 2 rule: <i>Load/observe</i> (quảng cáo native có được theo dõi liên tục và ẩn khi rỗng/mất mạng) và <i>Banner reload</i>. Mặc định tắt vì phần này chủ yếu dev cần; tốn thêm khoảng 20% token. Không tick vẫn kiểm đủ khởi tạo, Remote/consent/fallback, ID và 4 màn đầu.</Text></Checkbox>
           <Checkbox className="cross-flow-option" checked={crossFlow} disabled={busy} onChange={(event) => setCrossFlow(event.target.checked)}><b>Rà lỗi chéo giữa các luồng</b><br /><Text type="secondary">Thêm một lượt AI tìm lỗi chỉ xảy ra khi các màn tác động lẫn nhau (ví dụ quảng cáo màn trước vẫn đang tải khi đã sang màn sau). Chậm hơn khoảng 5 phút, tốn thêm token và hay cho kết quả "cần dev xem lại". Nên tick khi chốt bản build, không cần cho kiểm nhanh.</Text></Checkbox>
-          <div className="start-row"><Text type="secondary">{documentHint}</Text><Button id="start-button" type="primary" size="large" icon={busy ? <LoadingOutlined /> : <FileSearchOutlined />} disabled={!apk || busy || enginesLoading || !selectedEngine || documentsLoading || sheetMissing} onClick={beginAudit}>{busy ? 'Đang kiểm tra' : 'Bắt đầu kiểm tra'}</Button></div>
+          <div className="start-row"><Text type={noAi.blocked ? 'danger' : 'secondary'}>{noAi.blocked ? 'Cần cài ít nhất 1 AI (Claude hoặc Codex) trước khi kiểm tra.' : documentHint}</Text><Button id="start-button" type="primary" size="large" icon={busy ? <LoadingOutlined /> : <FileSearchOutlined />} disabled={!apk || busy || enginesLoading || !selectedEngine || documentsLoading || sheetMissing} onClick={beginAudit}>{busy ? 'Đang kiểm tra' : 'Bắt đầu kiểm tra'}</Button></div>
           <Paragraph type="secondary">Tự nhận dạng cột và dòng tiêu đề. Khi chưa hiểu mẫu, AI đã chọn sẽ hỗ trợ ánh xạ cột (tối đa 90 giây/tài liệu); giá trị vẫn lấy từ file gốc. Hai tài liệu cần thuộc cùng app.</Paragraph>
         </Card>
 

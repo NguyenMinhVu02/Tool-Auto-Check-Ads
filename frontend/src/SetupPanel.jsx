@@ -3,6 +3,7 @@ import { Alert, Button, Card, List, Space, Tag, Typography } from 'antd';
 import { setupSummary, toolStatus } from './setupStatus';
 
 const { Text, Paragraph } = Typography;
+const aiNames = { claude: 'Claude CLI', codex: 'Codex CLI' };
 const statusTags = {
   ok: ['success', 'Đã có'],
   login: ['warning', 'Cần đăng nhập'],
@@ -93,6 +94,11 @@ export default function SetupPanel({ onReadyChange }) {
     </Space>}>
       <Paragraph type="secondary">Tool cần Java, JADX và ít nhất một AI CLI (Claude hoặc Codex). Bấm Cài để tự tải về máy, không cần quyền quản trị. Công cụ được lưu tại <Text code>{status?.tools_dir || '...'}</Text>.</Paragraph>
       {summary.missingRequired.length > 0 && <Button type="primary" disabled={running} onClick={() => setQueue(summary.installAll)} style={{ marginBottom: 12 }}>Cài tất cả phần bắt buộc</Button>}
+      {status && summary.aiMissing && <Alert type="error" showIcon style={{ marginBottom: 12 }}
+        message="Máy chưa có AI: cần cài ít nhất 1 loại trước khi kiểm tra"
+        description="Chọn Claude CLI hoặc Codex CLI, bấm Cài, rồi bấm Đăng nhập. Chỉ cần 1 loại là đủ."
+        action={<Space direction="vertical">{summary.aiChoices.map((tool) => <Button key={tool} size="small" type={tool === 'claude' ? 'primary' : 'default'}
+          disabled={running} loading={job?.state === 'running' && job.tool === tool} onClick={() => install(tool)}>Cài {aiNames[tool] || tool}</Button>)}</Space>} />}
       {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
       <List dataSource={status?.items || []} loading={loading && !status} renderItem={(item) => {
         const state = toolStatus(item);
@@ -102,7 +108,7 @@ export default function SetupPanel({ onReadyChange }) {
           ...(!item.installed ? [<Button key="install" type={item.required ? 'primary' : 'default'} loading={busyHere} disabled={running && !busyHere} onClick={() => install(item.id)}>Cài</Button>] : []),
           ...(item.ai && item.installed ? [<Button key="login" disabled={running} onClick={() => login(item.id)}>{item.logged_in ? 'Đăng nhập lại' : 'Đăng nhập'}</Button>] : []),
         ]}>
-          <List.Item.Meta title={<Space wrap><Text strong>{item.label}</Text><Tag color={color}>{label}</Tag>{item.required && <Tag>Bắt buộc</Tag>}</Space>}
+          <List.Item.Meta title={<Space wrap><Text strong>{item.label}</Text><Tag color={color}>{label}</Tag>{item.required && <Tag>Bắt buộc</Tag>}{item.ai && <Tag color={summary.aiMissing ? 'error' : 'default'}>Cần ít nhất 1 AI</Tag>}</Space>}
             description={<Space direction="vertical" size={0}>
               <Text type="secondary">{item.purpose}</Text>
               {item.version && <Text type="secondary">Phiên bản: {item.version}</Text>}

@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setupSummary, toolStatus } from './setupStatus.js';
+import { aiGate, setupSummary, toolStatus } from './setupStatus.js';
+
+test('aiGate blocks the audit before it starts when no AI CLI is installed', () => {
+  const blocked = aiGate([], false);
+  assert.equal(blocked.blocked, true);
+  assert.match(blocked.message, /Claude/);
+  assert.match(blocked.message, /Codex/);
+  assert.equal(aiGate([{ id: 'claude', installed: true }], false).blocked, false);
+  assert.equal(aiGate([{ id: 'codex', installed: false }], false).blocked, true);
+  assert.equal(aiGate([], true).blocked, false); // still detecting: do not flash a false warning
+});
+
+test('setupSummary lists the AI CLIs that can still be installed', () => {
+  const summary = setupSummary({ items: [
+    { id: 'java', required: true, installed: true },
+    { id: 'claude', ai: true, installed: false },
+    { id: 'codex', ai: true, installed: false },
+  ] });
+  assert.equal(summary.aiMissing, true);
+  assert.deepEqual(summary.aiChoices, ['claude', 'codex']);
+  assert.equal(setupSummary({ items: [{ id: 'codex', ai: true, installed: true }] }).aiMissing, false);
+});
 
 test('toolStatus marks missing required, optional and login-needed tools', () => {
   assert.equal(toolStatus({ installed: false, required: true }), 'missing');

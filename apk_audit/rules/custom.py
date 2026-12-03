@@ -613,12 +613,55 @@ def language_done_delay(rule, facts, documents, workspace):
             'marketing_summary': f'Nút Done ở màn chọn ngôn ngữ hiện sau {shown} (mặc định, chỉ để tham khảo).'}
 
 
+UNINSTALL_WORD = re.compile(r'(?i)uninstall')
+# One <shortcut> element (not the <shortcuts> root). JADX puts a newline right after the tag
+# name, so the element is matched with \b and DOTALL instead of a literal "<shortcut ".
+SHORTCUT_ELEMENT = re.compile(r'<shortcut\b(?!s)[^>]*?(?:/>|>.*?</shortcut>)', re.S)
+SHORTCUT_BUILDER = r'ShortcutInfo(?:Compat)?[.$]Builder\('
+BUILDER_WINDOW = 8  # id/label/icon of a builder are set on the same chained statement
+
+
+def _uninstall_shortcuts(workspace):
+    """Every shortcut the app declares, as (evidence, is_uninstall).
+
+    Static ones come from res/xml (resource text is not obfuscated); dynamic ones from
+    ShortcutInfo(Compat).Builder calls in the app's own code. A shortcut is the Uninstall one
+    when its own declaration (id, label, icon or intent extra) mentions "uninstall".
+    """
+    found = []
+    res = Path(workspace) / 'resources' / 'res'
+    for path in sorted(res.glob('xml*/*.xml')) if res.is_dir() else []:
+        try:
+            text = read_text(path)
+        except (OSError, ValueError):
+            continue
+        lines = text.splitlines()
+        for element in SHORTCUT_ELEMENT.finditer(text):
+            word = UNINSTALL_WORD.search(element.group(0))
+            offset = element.start() + (word.start() if word else 0)
+            line = text.count('\n', 0, offset) + 1
+            found.append((_evidence(path.relative_to(workspace).as_posix(), line, lines[line - 1].strip()[:300]), bool(word)))
+    for file, line, _, _ in _app_grep(workspace, SHORTCUT_BUILDER, limit=50) or []:
+        try:
+            lines = read_text(Path(workspace) / file).splitlines()
+        except (OSError, ValueError):
+            continue
+        window = range(line, min(len(lines), line + BUILDER_WINDOW) + 1)
+        # Stop at the next builder so one shortcut never borrows another one's label.
+        end = next((n for n in window if n > line and re.search(SHORTCUT_BUILDER, lines[n - 1])), None)
+        hit = next((n for n in window if (end is None or n < end) and UNINSTALL_WORD.search(lines[n - 1])), None)
+        number = hit or line
+        found.append((_evidence(file, number, lines[number - 1].strip()[:300]), hit is not None))
+    return found
+
+
 def uninstall_setup(rule, facts, documents, workspace):
     """Uninstall widget shortcut + Confirm Uninstall and Survey screens + their native slots.
 
-    Platform class names (ShortcutInfo), manifest activity names and slot literals survive R8,
-    so this is decided by code. Button navigation inside the screens needs the AI and is not
-    checked here.
+    Manifest activity names, resource XML and string literals survive R8, so screens and static
+    shortcuts are decided here. A shortcut built by renamed code may be invisible: when the
+    Uninstall shortcut is not found in obfuscated code the verdict is UNKNOWN, not FAIL. Button
+    navigation inside the screens needs the AI and is not checked here.
     """
     activities = [a['name'] for a in (facts.get('manifest') or {}).get('activities') or []
                   if isinstance(a, dict) and a.get('name')]
@@ -627,14 +670,11 @@ def uninstall_setup(rule, facts, documents, workspace):
     short = [n.rsplit('.', 1)[-1] for n in activities]
     survey = [n for n in short if re.search(r'(?i)survey|feedback', n)]
     confirm = [n for n in short if re.search(r'(?i)uninstall', n) and n not in survey]
-    shortcut = _app_grep(workspace, r'ShortcutInfo(?:Compat)?[.$]Builder\(', limit=1)
-    if shortcut is None:
+    if not (Path(workspace or '') / 'sources').is_dir():
         return {'status': 'UNKNOWN', 'reason': 'missing_fact', 'reasoning': 'Không có thư mục sources đã giải mã.'}
-    evidence = [_evidence(h[0], h[1], h[2]) for h in shortcut]
-    res = Path(workspace) / 'resources' / 'res'
-    static_shortcut = next((p for p in sorted(res.glob('xml*/*.xml')) if '<shortcut ' in read_text(p)), None) if res.is_dir() else None
-    if static_shortcut and not evidence:
-        evidence.append(_evidence(static_shortcut.relative_to(workspace).as_posix(), 1, 'shortcuts.xml'))
+    shortcuts = _uninstall_shortcuts(workspace)
+    evidence = [item for item, is_uninstall in shortcuts if is_uninstall][:3]
+    other_shortcuts = len(shortcuts) - len(evidence)
     slots = sorted({h[3].group(1) for h in _app_grep(workspace, r'"(native_[a-z0-9_]*(?:uninstall|survey)[a-z0-9_]*)"', limit=50) or []})
     assets = (facts.get('assets') or {}).get('json') or {}
     for config in assets.values():
@@ -644,14 +684,23 @@ def uninstall_setup(rule, facts, documents, workspace):
     actual = {'shortcut': bool(evidence), 'confirm_screen': confirm, 'survey_screen': survey, 'native_slots': slots}
     expected = {'shortcut': 'Uninstall trên widget khi nhấn giữ icon', 'screens': ['Confirm Uninstall', 'Survey'],
                 'native_slots': 'native cho từng màn (vd. native_uninstall / native_confirm_uninstall, native_survey)'}
+    profile = code_profile(workspace, app_roots(facts))
+    shortcut_conclusive = bool(evidence) or absence_is_conclusive(profile, 'name')
+    others = f' (app có {other_shortcuts} shortcut khác nhưng không phải Uninstall)' if other_shortcuts else ''
     problems = []
-    if not evidence:
-        problems.append('không có shortcut Uninstall (ShortcutInfo.Builder hoặc shortcuts.xml)')
+    if not evidence and shortcut_conclusive:
+        problems.append('không có shortcut Uninstall (shortcuts.xml hoặc ShortcutInfo.Builder)' + others)
     if not confirm:
         problems.append('không có màn Confirm Uninstall trong manifest')
     if not survey:
         problems.append('không có màn Survey trong manifest')
     slot_note = ('Vị trí native: ' + ', '.join(slots) + '.') if slots else 'Chưa thấy vị trí native cho màn Uninstall/Survey.'
+    if not problems and not evidence:
+        return {'status': 'UNKNOWN', 'reason': 'obfuscated', 'expected': expected, 'actual': actual,
+                'reasoning': f'Có màn Confirm Uninstall ({", ".join(confirm)}) và Survey ({", ".join(survey)}) nhưng không '
+                             f'thấy shortcut Uninstall trong shortcuts.xml hay ShortcutInfo.Builder{others}; mã bị làm rối '
+                             f'({limits_note(profile)}) nên shortcut có thể được tạo bằng lớp đã đổi tên. {slot_note}',
+                'marketing_summary': 'Có màn xác nhận gỡ và màn khảo sát; chưa xác định được shortcut Uninstall, cần dev kiểm tra.'}
     if problems:
         return {'status': 'FAIL', 'expected': expected, 'actual': actual, 'evidence': evidence,
                 'reasoning': 'Kết luận: luồng Uninstall chưa đủ: ' + '; '.join(problems) + '. ' + slot_note

@@ -27,7 +27,8 @@ class IntegrationTests(unittest.TestCase):
         rules = []
         run(self.ws, rules=self.pack, out=self.root/'out', engine='none', progress=stages.append,
             rule_progress=lambda event, detail: rules.append((event, detail)))
-        self.assertEqual(stages, ['documents', 'unpack', 'facts', 'rules', 'report'])
+        # 'index' is shown too: on big APKs it takes minutes and the UI must not look stuck at 'facts'.
+        self.assertEqual(stages, ['documents', 'unpack', 'facts', 'index', 'rules', 'report'])
         self.assertEqual(rules[0][0], 'start')
         self.assertEqual(rules[-1][0], 'complete')
         self.assertEqual(rules[-1][1]['completed'], rules[-1][1]['total'])
