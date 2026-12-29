@@ -302,6 +302,8 @@ function DevView({ view }) {
   );
 }
 
+const engineNames = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+
 function AgentPanel({ agents, engine }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -680,8 +682,8 @@ export default function App() {
     'claude:default': 'Claude (model mặc định cũ)',
     'claude:sonnet:low': 'Claude Sonnet (mới nhất) · low',
   };
-  const autoCodex = /^codex:(.+):low$/.exec(displayedEngine || '');
-  const engineLabel = reportEngineLabels[displayedEngine] || (autoCodex ? `Codex ${autoCodex[1]} · low` : null) || engines.find((item) => item.id === displayedEngine)?.label || displayedEngine || 'AI CLI';
+  const autoModel = /^(claude|codex|gemini):(.+):low$/.exec(displayedEngine || '');
+  const engineLabel = reportEngineLabels[displayedEngine] || (autoModel ? `${engineNames[autoModel[1]]} ${autoModel[2] === 'cli-default' ? '(model mặc định)' : autoModel[2]} · low` : null) || engines.find((item) => item.id === displayedEngine)?.label || displayedEngine || 'AI CLI';
 
   return (
     <>
@@ -706,17 +708,17 @@ export default function App() {
         {!setupReady && page !== 'setup' && <Alert className="setup-banner" type="warning" showIcon message="Máy còn thiếu công cụ cần để kiểm tra" action={<Button size="small" type="primary" onClick={() => navigate('setup')}>Mở Thiết lập máy</Button>} />}
 
         {page === 'setup' && <>
-          <header className="page-header"><div><Text className="eyebrow">THIẾT LẬP MÁY</Text><Title level={2}>Công cụ cần cho APK Audit</Title><Text type="secondary">Java và JADX còn thiếu sẽ tự cài. Bạn chỉ cần chọn và đăng nhập 1 AI.</Text></div></header>
+          <header className="page-header"><div><Text className="eyebrow">THIẾT LẬP MÁY</Text><Title level={2}>Công cụ cần cho APK Audit</Title><Text type="secondary">Java và JADX còn thiếu sẽ tự cài. Bạn chỉ cần chọn 1 AI: dán Gemini API key, hoặc đăng nhập Claude/Codex.</Text></div></header>
           <SetupPanel onReadyChange={handleSetup} />
           <UpdatePanel updater={updater} />
         </>}
 
         {page === 'audit' && <>
         {noAi.blocked && <Alert className="setup-banner" type="error" showIcon message={noAi.message}
-          description="Chưa thể bắt đầu kiểm tra. Mở Thiết lập máy, bấm Cài Claude CLI hoặc Codex CLI, đăng nhập, rồi quay lại bấm Phát hiện lại."
-          action={<Space direction="vertical"><Button size="small" type="primary" onClick={() => navigate('setup')}>Cài AI ngay</Button><Button size="small" onClick={refreshEngines} loading={enginesLoading}>Phát hiện lại</Button></Space>} />}
+          description="Chưa thể bắt đầu kiểm tra. Mở Thiết lập máy, dán Gemini API key (dễ nhất) hoặc cài và đăng nhập Claude CLI/Codex CLI, rồi quay lại bấm Phát hiện lại."
+          action={<Space direction="vertical"><Button size="small" type="primary" onClick={() => navigate('setup')}>Thiết lập AI</Button><Button size="small" onClick={refreshEngines} loading={enginesLoading}>Phát hiện lại</Button></Space>} />}
         <header className="page-header">
-          <div><Text className="eyebrow">KIỂM TRA MỚI</Text><Title level={2}>Kiểm tra tích hợp Ads</Title><Text type="secondary">Kiểm tra logic quảng cáo trong ứng dụng Android bằng Codex hoặc Claude CLI.</Text></div>
+          <div><Text className="eyebrow">KIỂM TRA MỚI</Text><Title level={2}>Kiểm tra tích hợp Ads</Title><Text type="secondary">Kiểm tra logic quảng cáo trong ứng dụng Android bằng Claude, Codex hoặc Gemini.</Text></div>
         </header>
 
         <Card className="upload-card" id="upload">
@@ -743,16 +745,16 @@ export default function App() {
               {engines.length > 1 ? <Select id="engine-select" aria-label="AI dùng để audit" style={{ width: 320 }} value={selectedEngine || undefined} loading={enginesLoading} disabled={busy || enginesLoading}
                 onChange={setSelectedEngine} options={engines.map((item) => ({ value: item.id, label: item.label }))} />
                 : engines.length === 1 ? <Tag className="engine-tag" color="blue">{engines[0].label}</Tag>
-                : <Text type="secondary">{enginesLoading ? 'Đang tìm AI CLI...' : 'Chưa có AI CLI'}</Text>}
+                : <Text type="secondary">{enginesLoading ? 'Đang tìm AI...' : 'Chưa có AI'}</Text>}
               <Button onClick={refreshEngines} loading={enginesLoading} disabled={busy}>Phát hiện lại</Button>
             </Space>
-            <Text type="secondary">CLI cần được đăng nhập sẵn. Tool tự chọn model phù hợp, tiết kiệm (mức suy nghĩ low) trong số model CLI đang hỗ trợ.</Text>
+            <Text type="secondary">Claude/Codex cần được đăng nhập sẵn và dùng model mặc định của CLI đó; Gemini dùng key đã lưu ở Thiết lập máy. Mức suy nghĩ low. Đổi model hoặc key thì bấm Phát hiện lại.</Text>
             {engineError && <Alert type="error" showIcon message={engineError} />}
-            {!enginesLoading && !engineError && !selectedEngine && <Alert type="warning" showIcon message="Chưa có Claude CLI hoặc Codex CLI." action={<Button size="small" type="primary" onClick={() => navigate('setup')}>Mở Thiết lập máy</Button>} />}
+            {!enginesLoading && !engineError && !selectedEngine && <Alert type="warning" showIcon message="Chưa có AI: cần Gemini API key, Claude CLI hoặc Codex CLI." action={<Button size="small" type="primary" onClick={() => navigate('setup')}>Mở Thiết lập máy</Button>} />}
           </div>
           <Checkbox className="cross-flow-option" checked={fullScope} disabled={busy} onChange={(event) => setFullScope(event.target.checked)}><b>Kiểm đầy đủ cho dev</b><br /><Text type="secondary">Thêm 2 rule: <i>Load/observe</i> (quảng cáo native có được theo dõi liên tục và ẩn khi rỗng/mất mạng) và <i>Banner reload</i>. Mặc định tắt vì phần này chủ yếu dev cần; tốn thêm khoảng 20% token. Không tick vẫn kiểm đủ khởi tạo, Remote/consent/fallback, ID và 4 màn đầu.</Text></Checkbox>
           <Checkbox className="cross-flow-option" checked={crossFlow} disabled={busy} onChange={(event) => setCrossFlow(event.target.checked)}><b>Rà lỗi chéo giữa các luồng</b><br /><Text type="secondary">Thêm một lượt AI tìm lỗi chỉ xảy ra khi các màn tác động lẫn nhau (ví dụ quảng cáo màn trước vẫn đang tải khi đã sang màn sau). Chậm hơn khoảng 5 phút, tốn thêm token và hay cho kết quả "cần dev xem lại". Nên tick khi chốt bản build, không cần cho kiểm nhanh.</Text></Checkbox>
-          <div className="start-row"><Text type={noAi.blocked ? 'danger' : 'secondary'}>{noAi.blocked ? 'Cần cài ít nhất 1 AI (Claude hoặc Codex) trước khi kiểm tra.' : documentHint}</Text><Button id="start-button" type="primary" size="large" icon={busy ? <LoadingOutlined /> : <FileSearchOutlined />} disabled={!apk || busy || enginesLoading || !selectedEngine || documentsLoading || sheetMissing} onClick={beginAudit}>{busy ? 'Đang kiểm tra' : 'Bắt đầu kiểm tra'}</Button></div>
+          <div className="start-row"><Text type={noAi.blocked ? 'danger' : 'secondary'}>{noAi.blocked ? 'Cần ít nhất 1 AI (Gemini API key, Claude hoặc Codex) trước khi kiểm tra.' : documentHint}</Text><Button id="start-button" type="primary" size="large" icon={busy ? <LoadingOutlined /> : <FileSearchOutlined />} disabled={!apk || busy || enginesLoading || !selectedEngine || documentsLoading || sheetMissing} onClick={beginAudit}>{busy ? 'Đang kiểm tra' : 'Bắt đầu kiểm tra'}</Button></div>
           <Paragraph type="secondary">Tự nhận dạng cột và dòng tiêu đề. Khi chưa hiểu mẫu, AI đã chọn sẽ hỗ trợ ánh xạ cột (tối đa 90 giây/tài liệu); giá trị vẫn lấy từ file gốc. Hai tài liệu cần thuộc cùng app.</Paragraph>
         </Card>
 
@@ -765,7 +767,7 @@ export default function App() {
             {job.last_rule && <Text type="secondary"> · Vừa xong: {job.last_rule.rule_id} ({statusLabels[job.last_rule.status] || job.last_rule.status}{job.last_rule.from_cache ? ', cache' : ''})</Text>}
             {job.current_rules?.length > 0 && <>
               <Text strong className="agent-title">Agent đang chạy ({job.current_rules.length})</Text>
-              <AgentPanel agents={job.current_rules} engine={job.engine === 'claude' ? 'Claude' : 'Codex'} />
+              <AgentPanel agents={job.current_rules} engine={engineNames[job.engine] || 'AI'} />
             </>}
           </div>}
         </Card>

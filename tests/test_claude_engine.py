@@ -1,11 +1,14 @@
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from apk_audit.engines import ClaudeEngine, detect_engines
+sys.path.insert(0, str(Path(__file__).parent))  # also when run as tests.<module>
+from fake_cli import fake_cli, on_path
 from apk_audit.errors import AuditError
 
 
@@ -17,11 +20,9 @@ class ClaudeEngineTests(unittest.TestCase):
         self.tools = type('Tools', (), {'root': self.root})()
 
     def run_cli(self, script, budget=3, timeout=5):
-        cli = self.root / 'claude'
-        cli.write_text('#!/usr/bin/env python3\n' + script)
-        cli.chmod(0o755)
-        with patch.dict(os.environ, {'PATH': f"{self.root}:{os.environ['PATH']}"}):
-            return ClaudeEngine().run_agent('TEST_RULE', self.tools, budget, timeout)
+        fake_cli(self.root, 'claude', script)
+        with patch.dict(os.environ, on_path(self.root)):
+            return ClaudeEngine(model='sonnet').run_agent('TEST_RULE', self.tools, budget, timeout)
 
     def test_uses_read_tools_and_schema_and_counts_tool_ids_once(self):
         result = self.run_cli('''import json, sys
@@ -114,11 +115,13 @@ print(json.dumps({'type':'assistant','message':{'content':[{'type':'tool_use','i
             self.run_cli('import json,sys\nsys.stdin.read()\nprint(json.dumps({"type":"result","subtype":"success","result":"Failed to authenticate: OAuth session expired"}))\nsys.exit(1)\n')
 
     def test_detection_selects_claude_if_codex_missing(self):
-        with patch('apk_audit.engines.shutil.which', side_effect=lambda name: '/bin/claude' if name == 'claude' else None):
+        with patch('apk_audit.engines.shutil.which', side_effect=lambda name: '/bin/claude' if name == 'claude' else None), \
+                patch('apk_audit.gemini_api.load', return_value=None):
             data = detect_engines()
         self.assertEqual(data['default'], 'claude')
         self.assertEqual([item['id'] for item in data['engines'] if item['installed']], ['claude'])
 
     def test_detection_without_installed_cli_has_no_default(self):
-        with patch('apk_audit.engines.shutil.which', return_value=None):
+        with patch('apk_audit.engines.shutil.which', return_value=None), \
+                patch('apk_audit.gemini_api.load', return_value=None):
             self.assertIsNone(detect_engines()['default'])

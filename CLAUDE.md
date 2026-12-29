@@ -45,7 +45,7 @@ Luồng chính (`apk_audit/pipeline.py:run`, dùng chung cho CLI `cli.py`, web `
 4. **Inventory** (`inventory.py`, `placement_policy.py`): đối chiếu tất định ID tài liệu và ID trong app; alias tên placement ở `PLACEMENT_ALIASES`.
 5. **Preflight** (`preflight.py`): chặn trước khi tốn quota AI nếu package / AdMob App ID / tài khoản AdMob lệch.
 6. **Rules** (`rules/`): rule pack YAML trong `rulepacks/default/rules/` (version ở `pack.yaml`, tham chiếu base ở `context.md` và `base-reference.json`). `mode: static` chạy ngay (`rules/checks.py`, `rules/custom.py`); `mode: agent` gửi AI.
-7. **Agent** (`agent.py`, `engines.py`, `claude_engine.py`, `engine_common.py`): dựng prompt cho từng rule, gọi Claude/Codex CLI ở chế độ chỉ đọc với JSON schema, kiểm cấu trúc, xác minh evidence (file + dòng + anchor, tool tự lấy excerpt thật), repair/investigation nối tiếp phiên, review độc lập cho FAIL. Claim lỗi chỉ dựa trên "không thấy" bị hạ thành UNKNOWN khi mã bị làm rối (`claim_verifier.py`).
+7. **Agent** (`agent.py`, `engines.py`, `claude_engine.py`, `gemini_engine.py` + `gemini_api.py`, `engine_common.py`): dựng prompt cho từng rule, gọi Claude/Codex CLI (hoặc Gemini API bằng key, không cần CLI) ở chế độ chỉ đọc với JSON schema, kiểm cấu trúc, xác minh evidence (file + dòng + anchor, tool tự lấy excerpt thật), repair/investigation nối tiếp phiên, review độc lập cho FAIL. Claim lỗi chỉ dựa trên "không thấy" bị hạ thành UNKNOWN khi mã bị làm rối (`claim_verifier.py`).
    - Giảm context: `context_scope.py` lọc tài liệu/inventory theo `area` của rule; `slicer.py` trích sẵn hàm liên quan kèm số dòng thật; `flow_map.py` dựng bản đồ luồng ads; `source_index.py` lập chỉ mục mã.
 8. **Cache**: `verdict_cache.py` (khóa theo APK, pack, rule, engine/model/effort, tài liệu, policy), `scoped_cache.py` (dùng lại PASS/FAIL giữa các build khi file AI đã đọc không đổi), `passed_history.py`, `cache_identity.py`. Đổi prompt/schema/verifier phải nâng policy để vô hiệu cache cũ.
 9. **Report**: `report.py` (md/json), `marketing.py` (tab Marketing), `dev_view.py` (tab Dev), `report_html.py` (một file HTML).
@@ -56,7 +56,7 @@ Thành phần khác: `mcp_server.py` (MCP stdio chỉ đọc trên workspace), `
 
 - Kết luận dựa trên mã JADX đã giải mã, có thể bị R8 làm rối. Chuỗi, manifest và assets là căn cứ chắc; thiếu tên hàm không được kết luận FAIL khi mã bị làm rối hoặc có file giải mã lỗi.
 - PASS chỉ khi đủ mọi yêu cầu bắt buộc. Thiếu bằng chứng thì giữ UNKNOWN có lý do, không nới verifier để giảm số UNKNOWN.
-- Model tự chọn theo CLI đã cài, effort luôn `low`, không tự fallback khi model lỗi: Claude dùng alias `sonnet` (Sonnet mới nhất), Codex chọn `gpt-<version>-terra` mới nhất trong `codex debug models` (không có thì `-sol` mới nhất). Ghi đè bằng `APK_AUDIT_CLAUDE_MODEL` / `APK_AUDIT_CODEX_MODEL`. Model/effort nằm trong tên engine và khóa cache (kèm phiên bản CLI).
+- Model là model mặc định của CLI đang chọn, effort luôn `low`, không tự fallback khi model lỗi: Claude đọc từ sự kiện `init` của CLI (`default_claude_model`, dừng trước khi gọi AI), Codex đọc `model` trong `config.toml` (không có thì model đầu tiên trong `codex debug models`). Gemini dùng Flash-Lite mới nhất key dùng được, chọn lúc kiểm tra key. Ghi đè bằng `APK_AUDIT_CLAUDE_MODEL` / `APK_AUDIT_CODEX_MODEL` / `APK_AUDIT_GEMINI_MODEL`. Model/effort nằm trong tên engine và khóa cache (kèm phiên bản CLI).
 
 ## Tài liệu
 

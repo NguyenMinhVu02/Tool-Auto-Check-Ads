@@ -44,6 +44,32 @@ class WebTests(unittest.TestCase):
             install.assert_not_called()
             self.assertEqual(json.load(self.request("/api/setup/reading-guide", b""))["paths"], ["SKILL.md"])
 
+    def test_gemini_key_is_checked_saved_and_never_returned(self):
+        headers = {"Content-Type": "application/json"}
+        body = json.dumps({"key": "AIzaSecretValue"}).encode()
+        with patch("apk_audit.web.gemini_api") as api:
+            api.GeminiError = RuntimeError
+            api.check_key.return_value = "gemini-3.5-flash-lite"
+            with self.assertRaises(HTTPError) as caught:
+                self.request("/api/setup/gemini-key", body, extra_headers={**headers, "Origin": "http://evil.example"})
+            self.assertEqual(caught.exception.code, 403)
+            api.save.assert_not_called()
+            answer = self.request("/api/setup/gemini-key", body, extra_headers=headers).read().decode()
+            self.assertEqual(json.loads(answer), {"model": "gemini-3.5-flash-lite"})
+            api.save.assert_called_once_with("AIzaSecretValue", "gemini-3.5-flash-lite")
+            api.check_key.side_effect = RuntimeError("key không hợp lệ")
+            with self.assertRaises(HTTPError) as caught:
+                self.request("/api/setup/gemini-key", body, extra_headers=headers)
+            self.assertEqual(caught.exception.code, 400)
+            self.assertEqual(api.save.call_count, 1)
+            self.request("/api/setup/gemini-key/delete", b"")
+            api.delete.assert_called_once_with()
+
+    def test_gemini_can_be_chosen_for_an_audit(self):
+        self.detect_engines.return_value = {'engines': [{'id': 'gemini', 'label': 'Gemini', 'installed': True}], 'default': 'gemini'}
+        job_id, _ = self.jobs.reserve('demo.apk', engine='gemini')
+        self.assertEqual(self.jobs.get(job_id)['engine'], 'gemini')
+
     def test_page_and_upload_report_flow(self):
         page = self.request("/").read()
         self.assertIn(b'id="root"', page)

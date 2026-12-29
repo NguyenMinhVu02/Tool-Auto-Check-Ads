@@ -1,4 +1,6 @@
 """Shared output contract and instructions for live CLI engines."""
+import os
+import subprocess
 import contextvars
 import hashlib
 import json
@@ -105,3 +107,21 @@ def agent_error(message, tool_calls=0, usage=None):
     error.tool_calls = tool_calls
     error.usage = usage if isinstance(usage, dict) else {}
     return error
+
+
+def stop_process_tree(process):
+    """Stop a CLI and the processes it started.
+
+    On Windows ``codex`` may be a ``.cmd`` launcher or spawn helpers; ``Popen.kill`` ends only
+    the parent, and the survivors keep the temp files open (WinError 32 on cleanup).
+    """
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=30,
+                           stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if process.poll() is None:
+        process.kill()

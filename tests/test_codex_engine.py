@@ -10,22 +10,8 @@ os.environ['APK_AUDIT_CODEX_MODEL'] = 'gpt-6-sol'  # fake CLIs cannot answer `co
 from unittest.mock import patch
 
 from apk_audit.engines import CodexEngine
-
-
-def fake_cli(directory, name, body):
-    """Fake CLI chạy được trên Windows (file .cmd gọi Python, như codex.cmd thật) lẫn POSIX."""
-    directory = Path(directory)
-    (directory / f'{name}.py').write_text(body, encoding='utf-8')
-    if os.name == 'nt':
-        (directory / f'{name}.cmd').write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n', encoding='utf-8')
-    else:
-        launcher = directory / name
-        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/{name}.py" "$@"\n')
-        launcher.chmod(0o755)
-
-
-def on_path(directory):
-    return {'PATH': f"{directory}{os.pathsep}{os.environ['PATH']}"}
+sys.path.insert(0, str(Path(__file__).parent))  # also when run as tests.<module>
+from fake_cli import fake_cli, on_path
 
 
 def process_alive(pid):
@@ -182,21 +168,6 @@ if __name__ == "__main__":
 
 
 class CodexModelSelectionTests(unittest.TestCase):
-    def test_picks_newest_terra_model(self):
-        from apk_audit.engines import pick_codex_model
-        models = ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-5.6-terra', 'gpt-6.1-terra', 'gpt-6.10-terra-mini', 'gpt-6-luna']
-        self.assertEqual(pick_codex_model(models), 'gpt-6.1-terra')
-
-    def test_falls_back_to_newest_sol_without_terra(self):
-        from apk_audit.engines import pick_codex_model
-        models = ['gpt-6.2-astra', 'gpt-6-sol', 'gpt-6.2-sol', 'gpt-5.6-sol', 'gpt-6.10-sol-mini', 'gpt-6-luna']
-        self.assertEqual(pick_codex_model(models), 'gpt-6.2-sol')
-
-    def test_no_known_tier_lets_cli_choose(self):
-        from apk_audit.engines import pick_codex_model
-        self.assertIsNone(pick_codex_model(['gpt-6-luna']))
-        self.assertIsNone(pick_codex_model([]))
-
     def test_engine_name_tracks_selected_model(self):
         engine = CodexEngine(model='gpt-7-sol')
         self.assertEqual(engine.name, 'codex:gpt-7-sol:low')

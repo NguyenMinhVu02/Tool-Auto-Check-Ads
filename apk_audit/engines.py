@@ -1,18 +1,20 @@
 import json
 import os
 import queue
-import re
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 from pathlib import Path
 from typing import Protocol
 from .contracts import AgentResult
 from .claude_engine import ClaudeEngine
-from .engine_common import agent_error, audit_instruction, report_activity, retain_source_read, verdict_schema
+from .engine_common import (agent_error, audit_instruction, report_activity, retain_source_read,
+                            stop_process_tree, verdict_schema)
 from .errors import AuditError
+from .gemini_engine import GeminiEngine
 
 class Engine(Protocol):
     name: str
@@ -38,8 +40,6 @@ class ReplayEngine:
         value = next(self.responses, "")
         return value if isinstance(value, AgentResult) else AgentResult(value)
 
-# Tiers tried in order: the newest "terra" (efficient, cheaper) first, then the newest "sol".
-CODEX_FAMILIES = ("terra", "sol")
 _codex_models_cache = {"at": 0.0, "models": None}
 
 
@@ -65,16 +65,20 @@ def codex_models(ttl=300):
     return models
 
 
-def pick_codex_model(models):
-    """Newest model of the first available tier in CODEX_FAMILIES, else None (Codex default)."""
-    for family in CODEX_FAMILIES:
-        def version(slug, family=family):
-            match = re.fullmatch(rf"gpt-(\d+(?:\.\d+)*)-{family}", slug)
-            return tuple(int(part) for part in match.group(1).split(".")) if match else None
-        ranked = sorted((version(slug), slug) for slug in models if version(slug))
-        if ranked:
-            return ranked[-1][1]
-    return None
+def default_codex_model():
+    """Model in the user's Codex config (active profile first), else the first one the CLI offers."""
+    try:
+        config = tomllib.loads((codex_home() / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        config = {}
+    profiles = config.get("profiles")
+    profile = profiles.get(config.get("profile")) if isinstance(profiles, dict) else None
+    model = (profile.get("model") if isinstance(profile, dict) else None) or config.get("model")
+    return model if isinstance(model, str) and model else next(iter(codex_models()), None)
+
+
+def codex_home():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
 class CodexEngine:
@@ -93,10 +97,9 @@ class CodexEngine:
     ]
 
     def __init__(self, model=None):
-        # The model is chosen at run time from what the installed CLI supports, so a retired
-        # model never breaks audits. It is part of ``name`` and therefore of every cache key.
+        # The CLI's own default, resolved to a concrete name so it can be part of every cache key.
         pinned = os.environ.get("APK_AUDIT_CODEX_MODEL")  # optional manual override
-        self.model = model if model is not None else pinned or pick_codex_model(codex_models())
+        self.model = model if model is not None else pinned or default_codex_model()
         self.name = f"codex:{self.model or 'cli-default'}:{self.reasoning_effort}"
         self.label = f"Codex CLI ({self.model or 'model mặc định của CLI'} · low)"
 
@@ -118,7 +121,7 @@ class CodexEngine:
 
     @staticmethod
     def close_session(session_id):
-        root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+        root = codex_home() / "sessions"
         for path in root.glob(f"**/rollout-*-{session_id}.jsonl"):
             path.unlink(missing_ok=True)
 
@@ -228,25 +231,8 @@ class CodexEngine:
                 events.append({"type": kind, "message": str(event.get("message") or error.get("message") or "")[:500]})
 
 
-def stop_process_tree(process):
-    """Stop a CLI and the processes it started.
-
-    On Windows ``codex`` may be a ``.cmd`` launcher or spawn helpers; ``Popen.kill`` ends only
-    the parent, and the survivors keep the temp files open (WinError 32 on cleanup).
-    """
-    if process.poll() is not None:
-        return
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=30,
-                           stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError):
-            pass
-    if process.poll() is None:
-        process.kill()
-
 def detect_engines():
-    """Only the AI CLIs installed on this machine; one CLI means no choice to make."""
+    """Only the AIs usable on this machine (installed CLI or saved Gemini key); one means no choice to make."""
     engines = []
     if shutil.which('claude'):
         claude = ClaudeEngine()
@@ -256,15 +242,21 @@ def detect_engines():
         codex = CodexEngine()
         engines.append({'id': 'codex', 'label': codex.label, 'model': codex.model,
                         'reasoning_effort': codex.reasoning_effort, 'installed': True})
+    gemini = GeminiEngine()
+    if gemini.available():
+        engines.append({'id': 'gemini', 'label': gemini.label, 'model': gemini.model,
+                        'reasoning_effort': gemini.reasoning_effort, 'installed': True})
     return {'engines': engines, 'default': engines[0]['id'] if engines else None}
 
 
 def get_engine(name):
-    engine = {"none": NoneEngine, "claude": ClaudeEngine, "codex": CodexEngine}.get(name)
+    engine = {"none": NoneEngine, "claude": ClaudeEngine, "codex": CodexEngine, "gemini": GeminiEngine}.get(name)
     if engine is None:
         raise AuditError(f"Engine không hỗ trợ: {name}", 6)
     result = engine()
     if not result.available():
+        if name == 'gemini':
+            raise AuditError("Chưa có Gemini API key. Dán key ở Thiết lập máy trên web hoặc chạy: apk-audit gemini-key", 6)
         label = 'Claude CLI' if name == 'claude' else 'Codex CLI'
         raise AuditError(f"Không tìm thấy {label}. Cài CLI vào PATH và đăng nhập trước khi audit.", 6)
     return result

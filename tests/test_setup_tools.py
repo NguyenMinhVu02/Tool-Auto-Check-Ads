@@ -97,11 +97,19 @@ class SetupToolsTests(unittest.TestCase):
 
     def test_check_reports_required_tools(self):
         with mock.patch.object(setup_tools, "_which", return_value=None), \
-                mock.patch("apk_audit.config.find_jadx", return_value=None):
+                mock.patch("apk_audit.config.find_jadx", return_value=None), \
+                mock.patch("apk_audit.gemini_api.load", return_value=None):
             status = setup_tools.check()
         self.assertFalse(status["ready"])
         self.assertEqual(status["missing_required"], ["java", "jadx"])
-        self.assertEqual({item["id"] for item in status["items"]}, {"java", "jadx", "node", "claude", "codex"})
+        self.assertEqual({item["id"] for item in status["items"]}, {"java", "jadx", "node", "claude", "codex", "gemini"})
+
+    def test_a_gemini_key_is_enough_ai_and_is_not_shown(self):
+        with mock.patch.object(setup_tools, "_which", return_value=None), \
+                mock.patch("apk_audit.gemini_api.load", return_value={"key": "SECRET", "model": "gemini-3.5-flash-lite"}):
+            status = setup_tools.check()
+        self.assertTrue(status["ai_ready"])
+        self.assertNotIn("SECRET", str(status))
 
     def test_login_rejects_unknown_engine(self):
         with self.assertRaises(ValueError):

@@ -17,6 +17,7 @@ from .preflight import DocumentMismatch
 from .marketing import build_marketing_summary
 from .report_html import ids_csv, render_html
 from .errors import AuditError
+from . import gemini_api
 from .engines import detect_engines
 from . import setup_tools
 from .decompile import install_reading_guide
@@ -38,6 +39,15 @@ JOB_PUBLIC_FIELDS = {
     "current_rules", "active_rules", "last_rule", "preflight",
 }
 JOB_PRIVATE_FIELDS = {"documents", "archive_path", "output_path", "report_path", "confirm_mismatch"}
+
+
+AI_ENGINES = {"claude", "codex", "gemini"}
+
+
+def _missing_engine(engine):
+    if engine == "gemini":
+        return "Chưa có Gemini API key; mở Thiết lập máy để dán key"
+    return f"Không tìm thấy {engine} CLI; cài và đăng nhập CLI rồi bấm Phát hiện lại"
 
 
 class AuditJobs:
@@ -117,7 +127,7 @@ class AuditJobs:
                 job = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(job, dict) or path != self._metadata_path(job.get("id")):
                     continue
-                if job.get("state") not in {"uploading", "running", "done", "error", "awaiting_confirmation"} or job.get("engine") not in {"codex", "claude"}:
+                if job.get("state") not in {"uploading", "running", "done", "error", "awaiting_confirmation"} or job.get("engine") not in AI_ENGINES:
                     continue
                 job = {key: value for key, value in job.items() if key in JOB_PUBLIC_FIELDS | JOB_PRIVATE_FIELDS}
                 if any(not isinstance(job.get(key, ""), str) for key in ("created_at", "updated_at", "filename", "stage")):
@@ -193,7 +203,7 @@ class AuditJobs:
             archive = self._validate_paths(job, inputs=True)
             detected = detect_engines()
             if not any(item["id"] == job["engine"] and item["installed"] for item in detected["engines"]):
-                raise ValueError(f"Không tìm thấy {job['engine']} CLI; hãy cài và đăng nhập CLI đã chọn")
+                raise ValueError(_missing_engine(job["engine"]))
             self.active = job_id
             self.update(job_id, state="running", stage="documents", interrupted=False, resumable=False,
                         error=None, current_rules=[], active_rules=[], current_rule=None,
@@ -265,11 +275,11 @@ class AuditJobs:
         detected = detect_engines()
         engine = detected['default'] if engine is None else engine
         if engine is None:
-            raise ValueError("Chưa tìm thấy Codex CLI hoặc Claude CLI trên PATH của máy chạy server")
-        if engine not in {'codex', 'claude'}:
-            raise ValueError("Engine không hợp lệ; chọn codex hoặc claude")
+            raise ValueError("Máy chưa có AI. Mở Thiết lập máy để dán Gemini API key, hoặc cài Claude CLI/Codex CLI")
+        if engine not in AI_ENGINES:
+            raise ValueError("Engine không hợp lệ; chọn claude, codex hoặc gemini")
         if not any(item['id'] == engine and item['installed'] for item in detected['engines']):
-            raise ValueError(f"Không tìm thấy {engine} CLI; cài CLI vào PATH rồi bấm Phát hiện lại")
+            raise ValueError(_missing_engine(engine))
         with self.lock:
             if self.active is not None:
                 raise RuntimeError("Đang xử lý một file khác; hãy đợi kết quả")
@@ -508,6 +518,32 @@ def make_handler(jobs, setup_jobs=None, updater=None):
                 return False
             return origin is None or urlsplit(origin).hostname in {"127.0.0.1", "localhost"}
 
+        def _gemini_key(self, action, raw):
+            """Save (after a real check), check again or delete the key; it is never sent back."""
+            try:
+                if action == "delete":
+                    gemini_api.delete()
+                    self._json(200, {"ok": True})
+                    return
+                if action == "check":
+                    key = (gemini_api.load() or {}).get("key", "")
+                else:
+                    try:
+                        body = json.loads(raw)
+                    except ValueError:
+                        body = None
+                    key = body.get("key") if isinstance(body, dict) else None
+                    if not isinstance(key, str):
+                        raise ValueError("Chưa nhập key")
+                    key = key.strip()
+                model = gemini_api.check_key(key)
+                gemini_api.save(key, model)
+                self._json(200, {"model": model})
+            except (gemini_api.GeminiError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+            except OSError as exc:
+                self._json(500, {"error": f"Không lưu được key trên máy: {exc.strerror or 'lỗi ghi file'}"})
+
         def do_POST(self):
             route = urlsplit(self.path).path
             parts = route.strip("/").split("/")
@@ -531,6 +567,18 @@ def make_handler(jobs, setup_jobs=None, updater=None):
                     self._json(200, {"paths": [str(path) for path in install_reading_guide()]})
                 except (RuntimeError, OSError) as exc:
                     self._json(409, {"error": str(exc)})
+                return
+            if route in {"/api/setup/gemini-key", "/api/setup/gemini-key/check", "/api/setup/gemini-key/delete"}:
+                # Read the body before any answer: Windows resets the connection when it is left unread.
+                try:
+                    size = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    size = 0
+                body = self.rfile.read(size) if 0 < size <= 8192 else b""
+                if not self._local_origin():
+                    self._json(403, {"error": "Chỉ cho phép thao tác cài đặt từ chính máy này"})
+                    return
+                self._gemini_key(parts[-1], body)
                 return
             if len(parts) == 4 and parts[:2] == ["api", "setup"] and parts[2] in {"install", "login"}:
                 if not self._local_origin():

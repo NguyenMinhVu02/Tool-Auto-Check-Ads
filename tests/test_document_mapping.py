@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -12,6 +13,8 @@ from apk_audit.errors import AuditError
 from apk_audit.contracts import AgentResult
 from apk_audit.document_structure import ai_mapper, mapping_schema
 from apk_audit.engines import CodexEngine, ClaudeEngine
+sys.path.insert(0, str(Path(__file__).parent))  # also when run as tests.<module>
+from fake_cli import fake_cli, on_path
 
 
 class DocumentMappingTests(unittest.TestCase):
@@ -117,10 +120,9 @@ class DocumentMappingTests(unittest.TestCase):
 
     def test_native_cli_mapping_uses_mapping_schema_and_pinned_model(self):
         from types import SimpleNamespace
-        for name, engine in [('codex', CodexEngine()), ('claude', ClaudeEngine())]:
+        for name, engine in [('codex', CodexEngine()), ('claude', ClaudeEngine(model='sonnet'))]:
             with self.subTest(engine=name):
-                script = self.root / name
-                script.write_text('''#!/usr/bin/env python3
+                fake_cli(self.root, name, '''
 import sys,json
 from pathlib import Path
 args=sys.argv[1:]
@@ -142,8 +144,7 @@ else:
  assert 'columns' in schema['required'] and 'evidence' not in schema['properties']
  print(json.dumps({'type':'result','subtype':'success','structured_output':payload,'usage':{'input_tokens':15}}))
 ''')
-                script.chmod(0o755)
-                with patch.dict(os.environ, {'PATH': f"{self.root}:{os.environ['PATH']}"}):
+                with patch.dict(os.environ, on_path(self.root)):
                     result = engine.map_document('MAP_COLUMNS_ONLY', SimpleNamespace(root=self.root),
                                                  mapping_schema(), timeout=5)
                 self.assertEqual(json.loads(result.text)['sheet'], 'CSV')

@@ -174,6 +174,11 @@ def check():
                       "installed": bool(path), "path": path,
                       "version": _first_line(_run([path, "--version"])[1]) if path else None,
                       "logged_in": _login_state(engine) if path else False})
+    from . import gemini_api
+    gemini = gemini_api.load()
+    items.append({"id": "gemini", "label": "Gemini API key", "required": False, "ai": True, "key": True,
+                  "purpose": "Dùng AI chỉ bằng một key, không cần cài CLI hay đăng nhập", "installed": bool(gemini),
+                  "path": None, "version": gemini["model"] if gemini else None, "logged_in": bool(gemini)})
     ai_ready = any(item.get("ai") and item["installed"] for item in items)
     missing = [item["id"] for item in items if item["required"] and not item["installed"]]
     return {"os": os_name(), "arch": arch_name(), "tools_dir": str(tools_root()), "items": items,

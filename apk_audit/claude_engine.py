@@ -12,21 +12,70 @@ import time
 import uuid
 
 from .contracts import AgentResult
-from .engine_common import agent_error, audit_instruction, report_activity, retain_source_read, verdict_schema
+from .engine_common import (agent_error, audit_instruction, report_activity, retain_source_read,
+                            stop_process_tree, verdict_schema)
 from .errors import AuditError
 
 
+_default_model_cache = {"at": 0.0, "model": None}
+
+
+def default_claude_model(ttl=300):
+    """Model this machine's Claude CLI uses by default, or None when it cannot be read.
+
+    The CLI announces the model in its first event, before calling the AI, and is stopped right
+    there. ``--restricted`` is left out because it would hide the user's own /model choice.
+    """
+    now = time.monotonic()
+    if _default_model_cache["model"] and now - _default_model_cache["at"] < ttl:
+        return _default_model_cache["model"]
+    binary = shutil.which('claude')
+    if not binary:
+        return None
+    command = [binary, '--print', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+               '--safe-mode', '--tools', '', '--effort', 'low', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}']
+    model = None
+    try:
+        process = subprocess.Popen(command, cwd=tempfile.gettempdir(), stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    timer = threading.Timer(20, stop_process_tree, [process])
+    timer.start()
+    try:
+        process.stdin.write(b'ok')
+        process.stdin.close()
+        for line in process.stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get('subtype') == 'init':
+                model = event.get('model') or None
+                break
+    except OSError:
+        pass
+    finally:
+        timer.cancel()
+        stop_process_tree(process)
+        process.wait()
+        process.stdout.close()
+    _default_model_cache.update(at=now, model=model)
+    return model
+
+
 class ClaudeEngine:
-    # CLI alias for the newest Sonnet: balanced cost/accuracy and never retired. The concrete
-    # model behind it changes with Claude CLI upgrades, and the CLI version is in the cache key.
-    model = os.environ.get('APK_AUDIT_CLAUDE_MODEL') or 'sonnet'  # optional manual override
     reasoning_effort = 'low'
-    name = f'claude:{model}:{reasoning_effort}'
-    label = 'Claude CLI (Sonnet mới nhất · low)'
     requires_claims = True
     # Follow-up repair/investigation turns continue the rule's own session, so the
     # long audit prompt and the code already read stay in the prompt cache.
     supports_resume = True
+
+    def __init__(self, model=None):
+        # The CLI's own default, resolved to a concrete name so it can be part of every cache key.
+        self.model = model or os.environ.get('APK_AUDIT_CLAUDE_MODEL') or default_claude_model()
+        self.name = f"claude:{self.model or 'cli-default'}:{self.reasoning_effort}"
+        self.label = f"Claude CLI ({self.model or 'model mặc định'} · low)"
 
     def available(self):
         return shutil.which('claude') is not None
@@ -54,11 +103,12 @@ class ClaudeEngine:
     def _run_structured(self, instruction, tools, schema, max_tool_calls, timeout, allowed_tools,
                         session=None, resume=False):
         persistence = (['--resume', session] if resume else ['--session-id', session]) if session else ['--no-session-persistence']
+        model = ['--model', self.model] if self.model else []
+        allowed_models = {'availableModels': [self.model]} if self.model else {}
         command = [
             shutil.which('claude') or 'claude', '--print', '--output-format', 'stream-json', '--verbose',
-            '--model', self.model, '--effort', self.reasoning_effort,
-            '--settings', json.dumps({'availableModels': [self.model], 'fallbackModel': [],
-                                      'switchModelsOnFlag': False}),
+            *model, '--effort', self.reasoning_effort,
+            '--settings', json.dumps({**allowed_models, 'fallbackModel': [], 'switchModelsOnFlag': False}),
             '--json-schema', json.dumps(schema),
             *persistence, '--safe-mode', '--restricted',
             '--tools', allowed_tools, '--allowedTools', allowed_tools,
@@ -78,8 +128,7 @@ class ClaudeEngine:
                     process.stdin.close()
                     result, calls, exhausted = self._collect(process, max_tool_calls, timeout)
                 finally:
-                    if process.poll() is None:
-                        process.kill()
+                    stop_process_tree(process)
                     process.wait()
                     process.stdin.close()
                     process.stdout.close()

@@ -6,7 +6,7 @@ Kiểm tra tự động cách một app Android tích hợp quảng cáo Infinit
 - **4 màn đầu** (Splash, Language, Onboarding, Welcome) tải và hiện quảng cáo có đúng yêu cầu không.
 - **Cấu hình**: Remote Config, cờ bật/tắt, mediation, ID test ở bản debug…
 
-Tool chạy **trên máy của bạn**. APK, tài liệu và kết quả không rời khỏi máy; chỉ đoạn code cần kiểm được gửi tới AI (Claude hoặc Codex) bằng tài khoản của bạn.
+Tool chạy **trên máy của bạn**. APK, tài liệu và kết quả không rời khỏi máy; chỉ đoạn code cần kiểm được gửi tới AI (Claude, Codex hoặc Gemini) bằng tài khoản hoặc key của bạn.
 
 ![Giao diện APK Audit](docs/images/web-kiem-tra.png)
 
@@ -22,7 +22,9 @@ Tool chạy **trên máy của bạn**. APK, tài liệu và kết quả không 
    | Linux | `cai-dat-linux.sh` | Chuột phải → *Run as a Program* |
 
 3. Chờ 1–3 phút. Tool tạo biểu tượng **APK Audit** trên màn hình chính và tự mở trang web.
-4. Trên web, vào **Thiết lập máy**: Java và JADX còn thiếu sẽ tự cài; bạn chỉ cần cài và **Đăng nhập** Claude CLI hoặc Codex CLI. Không cần quyền quản trị.
+4. Trên web, vào **Thiết lập máy**: Java và JADX còn thiếu sẽ tự cài; bạn chỉ cần chọn **một** AI. Không cần quyền quản trị.
+   - **Gemini API key** (dễ nhất, không cài gì): bấm **Lấy key**, tạo key ở Google AI Studio, dán vào ô rồi bấm **Kiểm tra và lưu**.
+   - **Claude CLI** hoặc **Codex CLI**: bấm **Cài** rồi **Đăng nhập**.
 
 ## Dùng hằng ngày
 
@@ -75,10 +77,17 @@ Web tự kiểm tra bản mới khi mở. Có bản mới thì hiện thông bá
 
 ## Lưu ý
 
-- Tool **tự chọn model AI** tiết kiệm và phù hợp (Claude Sonnet mới nhất, hoặc Codex Terra mới nhất; mức suy nghĩ low). Máy chỉ có một AI CLI thì dùng luôn cái đó.
+- Tool dùng **model mặc định của Claude/Codex trên máy bạn**, mức suy nghĩ low. Model càng mạnh thì càng tốn hạn mức; muốn đổi thì đổi model mặc định trong Claude (`/model`) hoặc Codex. Máy chỉ có một AI CLI thì dùng luôn cái đó.
 - Mỗi lượt kiểm tra dùng hạn mức gói AI của bạn. Chạy lại cùng APK hoặc bản build mới có code không đổi sẽ dùng lại kết quả cũ, rẻ hơn nhiều.
 - ADS SCRIPTS và working file phải **cùng một app**; nếu lệch, tool dừng và hỏi trước khi tốn hạn mức AI.
 - APK bị làm rối (R8) có thể ra nhiều ❔ hơn: tool không kết luận lỗi chỉ vì không thấy tên hàm.
+
+## Dùng Gemini API key
+
+- Tool tự chọn model Flash-Lite mới nhất mà key dùng được. Key miễn phí có giới hạn lượt theo phút và theo ngày (Google không công bố con số cố định), nên tool chạy từng rule một và tự chờ khi chạm giới hạn phút.
+- Hết lượt trong ngày: rule chưa chạy ra ❔ "AI hết hạn mức". Chạy lại APK đó sau khi hạn mức làm mới (khoảng 14-15 giờ chiều); phần đã xong được dùng lại.
+- **Key miễn phí: Google có thể dùng nội dung được gửi (đoạn code APK, tài liệu ads) để cải thiện sản phẩm.** App cần bảo mật thì dùng key trả phí hoặc Claude/Codex.
+- Key lưu trên máy bạn, chỉ gửi tới Google, không nằm trong báo cáo hay nhật ký. Không gửi key cho người khác. Xóa key ở **Thiết lập máy → Xóa key**.
 
 ## Lỗi thường gặp
 
@@ -87,6 +96,7 @@ Web tự kiểm tra bản mới khi mở. Có bản mới thì hiện thông bá
 | Thiết lập máy báo thiếu công cụ | Bấm **Cài** ở dòng đó; lỗi mạng thì bấm lại |
 | Rule ra ❔ "AI hết hạn mức" | Chờ hạn mức làm mới rồi chạy lại; phần đã xong được giữ |
 | AI báo chưa đăng nhập | Thiết lập máy → **Đăng nhập** ở dòng Claude / Codex |
+| Gemini báo key không hợp lệ | Tạo key mới ở Google AI Studio, dán lại ở **Thiết lập máy** |
 | Trang không mở | Đóng cửa sổ APK Audit, bấm lại biểu tượng |
 | Biểu tượng mất hoặc hỏng | Chạy lại file cài trong `installer/` |
 

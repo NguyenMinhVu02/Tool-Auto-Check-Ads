@@ -50,7 +50,7 @@ AI không còn phải chép lại đoạn code. Mỗi dẫn chứng là `file`, 
 
 ## Tiết kiệm token
 
-- Claude dùng Sonnet 5.5 effort `low`; lượt sửa bằng chứng/điều tra **nối tiếp phiên của rule** (`--session-id`/`--resume`) nên không gửi lại toàn bộ prompt; review FAIL vẫn mở phiên mới để đánh giá độc lập. Resume lỗi thì tự chạy lại bằng prompt đầy đủ. Transcript phiên bị xóa khi rule xong.
+- Claude dùng model mặc định của CLI, effort `low`; lượt sửa bằng chứng/điều tra **nối tiếp phiên của rule** (`--session-id`/`--resume`) nên không gửi lại toàn bộ prompt; review FAIL vẫn mở phiên mới để đánh giá độc lập. Resume lỗi thì tự chạy lại bằng prompt đầy đủ. Transcript phiên bị xóa khi rule xong.
 - Phần prompt chung đặt trước, số ngân sách từng lượt đặt cuối để giữ tiền tố chung cho prompt cache.
 - Mỗi rule chỉ nhận placement/checklist/tham chiếu code liên quan (`context_scope.py`), bản đồ luồng quảng cáo dựng sẵn (`flow_map.py`), gợi ý code tối đa 12000 ký tự; schema không lặp trong prompt của CLI. Đo bằng replay: prompt mỗi rule giảm khoảng 40% so với trước (≈83KB → 43–52KB).
 - Rule rà lỗi chéo `ADS_CROSS_FLOW_BUGS` **tắt mặc định**; bật bằng ô chọn trên web hoặc `--cross-flow`.
@@ -82,7 +82,7 @@ Trang lưu file đã tải, báo cáo và cache dưới `out/web/`, sau đó hi�
 ### AI đọc sâu và xử lý kết quả chưa đủ căn cứ
 
 1. Mỗi rule nhận **đoạn code base riêng**, mục tiêu kiểm tĩnh, các đường cần lần và các điểm khác biệt đã biết. Snapshot nằm trong `rulepacks/default/base-reference.json`, có commit và hash source, chạy được trên máy khác mà không cần checkout base. Code mẫu chỉ giải thích logic; bằng chứng PASS/FAIL phải đến từ APK.
-2. AI đọc workspace với **GPT-6 Sol / low** hoặc Claude Sonnet 5.5 / low. Với native CLI và ngân sách rule từ 20 trở lên, lượt đầu dùng khoảng 60%, dành phần còn lại cho sửa bằng chứng, điều tra hoặc review. Các rule mặc định có tổng ngân sách riêng 35–45 lượt; trần toàn audit vẫn là 400 lượt quan sát được.
+2. AI đọc workspace với **model mặc định của Codex hoặc Claude CLI, effort low**. Với native CLI và ngân sách rule từ 20 trở lên, lượt đầu dùng khoảng 60%, dành phần còn lại cho sửa bằng chứng, điều tra hoặc review. Các rule mặc định có tổng ngân sách riêng 35–45 lượt; trần toàn audit vẫn là 400 lượt quan sát được.
 3. Sai excerpt hoặc số liên kết claim/path được gửi lại AI cùng bảng chỉ số evidence và source quanh dòng lỗi. Tool không tự đổi số, xóa blocker hoặc coi excerpt khớp là chứng minh ngữ nghĩa.
 4. UNKNOWN có blocker/nhận định chưa chắc được **một lượt điều tra bổ sung có mục tiêu** nếu còn ngân sách: mở helper/lambda/callback/getter còn thiếu, theo phạm vi rule tĩnh. Nếu lượt đầu bị ngắt vì hết phần ngân sách riêng, lần tiếp theo nhận các kết quả đọc gần nhất đã giữ lại, tối đa khoảng 18 KB; không nhận kết luận từ lượt bị ngắt.
 5. Sau điều tra, kết quả mới vẫn qua guard evidence/claims; FAIL phải có review. Thiếu SDK/dữ liệu thực sự quyết định kết luận hoặc chưa đo hành vi runtime thì vẫn UNKNOWN. UNKNOWN có bằng chứng/claim không hợp lệ không được cache lại hoặc phục hồi từ checkpoint.
@@ -99,6 +99,16 @@ Script dừng nếu base đổi commit hoặc source liên quan có diff; cần 
 
 Giao diện dùng React và các component Ant Design; font Be Vietnam Pro được phục vụ từ gói local. Mã frontend nằm trong `frontend/`, bản build phục vụ offline nằm trong `apk_audit/web_assets/`. Sau khi sửa frontend, chạy `cd frontend && npm ci && npm run build`; người dùng web không cần cài Node.js. Web tự phát hiện Codex/Claude CLI trên PATH của máy chạy server. Ô **AI dùng để audit** cho chọn engine, nút **Phát hiện lại** quét lại CLI; nếu có cả hai thì chọn Codex trước, chỉ có Claude thì chọn Claude. Nếu vừa sửa PATH, khởi động lại server từ terminal nhận PATH mới. Thiếu CLI thì nút bắt đầu bị khóa. Phát hiện binary không xác nhận đăng nhập hay quota. Codex dùng `gpt-6.1-sol` (reasoning `medium`), Claude cố định `claude-sonnet-5-5` với effort `low`; truyền rõ model/effort, chỉ cho phép model này và tắt fallback để không tự tăng chi phí. Engine được cố định theo từng job, không tự chuyển provider khi lỗi. Cả hai chạy phiên chỉ đọc cho từng luật, có giới hạn thời gian và số lần gọi công cụ; mọi evidence được dẫn phải khớp file/dòng trước khi nhận `PASS` hoặc `FAIL`. Nội dung mã và tài liệu cần thiết được gửi tới nhà cung cấp AI đã chọn qua CLI; lượt audit có thể dùng quota/tính phí theo tài khoản. Native AI phải cung cấp claims/điều kiện và dẫn chứng; FAIL có thêm lượt review trong cùng ngân sách. Checker không tự chứng minh ngữ nghĩa hoặc runtime. Nếu thiếu bằng chứng hoặc CLI lỗi, luật trả `UNKNOWN`. File cần `jadx` và Java như CLI. Trang chỉ nhận file có đuôi `.apk`, `.xapk`, `.apkm`; nội dung archive vẫn được kiểm tra trước khi giải mã.
 
+### Dùng Gemini API key
+
+`apk_audit/gemini_api.py` (lưu key, chọn model, gọi HTTP) và `apk_audit/gemini_engine.py` (`GeminiEngine`) gọi thẳng `generateContent`, không cần CLI hay SDK.
+
+- Lưu key: web **Thiết lập máy** hoặc `uv run apk-audit gemini-key` (`--delete` để xóa). Key nằm trong `gemini.json` ở thư mục dữ liệu người dùng (đổi bằng `APK_AUDIT_DATA_DIR`), chỉ lưu sau khi gọi thử thành công, gửi qua header `x-goog-api-key`, không có API nào trả key ra.
+- Model: `check_key` chọn `gemini-<version>-flash-lite` ổn định mới nhất key dùng được, không có thì `flash`; lưu cùng key và chỉ đổi khi kiểm tra lại key. Ghi đè bằng `APK_AUDIT_GEMINI_MODEL`. `thinkingLevel` là `LOW`.
+- Vòng lặp: AI có 3 function chỉ đọc `read_files`, `grep`, `find_files` và nộp verdict qua `submit_result` (schema giống các engine khác, đi qua cùng bộ kiểm chứng). Hết ngân sách đọc hoặc context vượt 100.000 token thì chỉ còn được nộp kết quả.
+- Hạn mức: chạy một rule một lúc (`max_workers = 1`). 429 theo phút thì chờ rồi tiếp tục (tối đa 10 phút mỗi lượt); 429 theo ngày thì dừng ngay các rule còn lại với lỗi `usage limit`, rule đã xong vẫn ở cache.
+- Khóa cache dùng model, effort và `ADAPTER_VERSION`; đổi công cụ hoặc chỉ dẫn hệ thống thì phải nâng `ADAPTER_VERSION`.
+
 ### Dùng Claude CLI
 
 Cài Claude Code CLI trên máy chạy backend rồi đăng nhập từ terminal:
@@ -111,7 +121,7 @@ uv run apk-audit doctor
 uv run apk-audit audit /path/to/app.apk --engine claude --out out/claude-app
 ```
 
-Trên web: tải lại trang, bấm **Phát hiện lại**, chọn **Claude CLI**, chọn APK/tài liệu và bấm **Bắt đầu kiểm tra**. Tool luôn truyền `--model claude-sonnet-5-5 --effort low`, không dùng model mặc định trong cấu hình cá nhân. Khi OAuth hết hạn, đăng nhập lại rồi chạy lượt mới. Không nhập tài khoản hay API key vào web. Việc cài extension Claude/Antigravity trong IDE không tự tạo CLI `claude` trên PATH.
+Trên web: tải lại trang, bấm **Phát hiện lại**, chọn **Claude CLI**, chọn APK/tài liệu và bấm **Bắt đầu kiểm tra**. Tool dùng model mặc định của Claude CLI trên máy và luôn truyền `--effort low`. Khi OAuth hết hạn, đăng nhập lại rồi chạy lượt mới. Không nhập tài khoản hay API key vào web. Việc cài extension Claude/Antigravity trong IDE không tự tạo CLI `claude` trên PATH.
 
 Đọc APK có sẵn (cần Java và jadx trên PATH, hoặc biến `JADX_PATH`):
 
@@ -227,6 +237,6 @@ Thư viện được khóa trong `uv.lock`. Thiết kế gốc: `docs/2026-09-10
 ### Cấu hình model từ 2026-10-20
 
 - Codex: `gpt-6-sol`, `model_reasoning_effort="low"`.
-- Claude: `claude-sonnet-5-5`, effort `low`, model allowlist chỉ chứa Sonnet 5.5 và fallback rỗng. Nếu model không khả dụng thì báo lỗi/UNKNOWN, không tự chuyển lên Sonnet/Opus.
+- Claude: model mặc định của CLI, effort `low`; allowlist chỉ chứa model đó và fallback rỗng. Nếu model không khả dụng thì báo lỗi/UNKNOWN, không tự chuyển sang model khác.
 - Model/effort được đưa vào tên engine, report và khóa cache. Cache Luna/model mặc định cũ không được dùng lẫn. Sau khi cập nhật code cần restart server để nạp cấu hình mới.
 - Chọn model rẻ hơn làm thay đổi đơn giá, không đảm bảo ít token hơn hoặc giá của gói CLI cụ thể. Giá API và giới hạn xem [Haiku5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview), cấu hình effort xem [Codex config](https://developers.openai.com/codex/config-reference/).

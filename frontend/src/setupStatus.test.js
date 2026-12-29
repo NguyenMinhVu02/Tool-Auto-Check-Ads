@@ -61,3 +61,17 @@ test('autoInstallTools installs Java and JADX without a click, but never picks a
   assert.deepEqual(autoInstallTools({ items: [{ id: 'jadx', required: true, installed: true }] }), []);
   assert.deepEqual(autoInstallTools(null), []);
 });
+
+test('a Gemini key counts as an AI but is never offered as a CLI install', () => {
+  const items = [
+    { id: 'claude', ai: true, installed: false },
+    { id: 'gemini', ai: true, key: true, installed: false },
+  ];
+  assert.deepEqual(setupSummary({ items }).aiChoices, ['claude']);
+  assert.equal(setupSummary({ items }).cliMissing, true);
+  const withKey = setupSummary({ items: [items[0], { ...items[1], installed: true, logged_in: true }] });
+  assert.equal(withKey.aiMissing, false);
+  assert.equal(withKey.cliMissing, true);
+  assert.deepEqual(withKey.installAll, []);
+  assert.match(aiGate([], false).message, /Gemini/);
+});

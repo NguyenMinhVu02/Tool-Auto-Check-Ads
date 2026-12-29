@@ -17,7 +17,7 @@ def parser():
     audit.add_argument("target")
     audit.add_argument("--rules", type=Path)
     audit.add_argument("--out", type=Path)
-    audit.add_argument("--engine", choices=["none","claude","codex"], help="AI dùng để audit; mặc định là CLI đã cài (ưu tiên claude). claude: Sonnet mới nhất / low; codex: model Terra mới nhất CLI hỗ trợ (không có thì Sol) / low; none: tắt AI")
+    audit.add_argument("--engine", choices=["none","claude","codex","gemini"], help="AI dùng để audit; mặc định là AI có sẵn trên máy (ưu tiên claude, codex, rồi gemini). claude/codex: model mặc định của CLI đó, effort low; gemini: dùng API key đã lưu, không cần CLI; none: tắt AI")
     audit.add_argument("--static-only", action="store_true")
     audit.add_argument("--only")
     audit.add_argument("--max-tool-calls", type=int, default=400)
@@ -48,6 +48,8 @@ def parser():
     dec.add_argument("--out", type=Path, help="Thư mục chứa kết quả (mặc định ~/apk-decompiled)")
     dec.add_argument("--name", help="Tên thư mục con (mặc định theo tên file)")
     dec.add_argument("--force", action="store_true", help="Giải mã lại dù đã có kết quả")
+    gemini = sub.add_parser("gemini-key", help="Lưu Gemini API key trên máy này để audit không cần CLI")
+    gemini.add_argument("--delete", action="store_true", help="Xóa key đã lưu")
     sub.add_parser("ai-guide", help="Cài hướng dẫn đọc APK cho Claude/Codex CLI trên máy này")
     mcp = sub.add_parser("mcp", help="Chạy MCP stdio chỉ đọc")
     mcp.add_argument("--workspace", type=Path, required=True)
@@ -71,7 +73,7 @@ def parser():
     bench.add_argument("--quality", action="store_true", help="Chạy ca tổng hợp offline, không gọi AI")
     bench.add_argument("--rules", type=Path)
     bench.add_argument("--out", type=Path, default=Path("out/benchmark"))
-    bench.add_argument("--engine", choices=["none","codex","claude"], default="none")
+    bench.add_argument("--engine", choices=["none","codex","claude","gemini"], default="none")
     bench.add_argument("--workers", type=int, choices=range(1, MAX_WORKERS + 1), default=1, metavar="1-10")
     bench.add_argument("--repeats", type=int, default=2)
     bench.add_argument("--cache-dir", type=Path)
@@ -85,7 +87,7 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = {"audit","facts","mcp","rules","doctor","ask","serve","benchmark","shortcut","decompile","ai-guide"}
+    commands = {"audit","facts","mcp","rules","doctor","ask","serve","benchmark","shortcut","decompile","ai-guide","gemini-key"}
     if argv and argv[0] not in commands and argv[0] not in {"-h","--help"}:
         argv.insert(0,"audit")
     args = vars(parser().parse_args(argv))
@@ -145,6 +147,21 @@ def main(argv=None):
             work = decompile(args["target"], args["out"], args["name"], args["force"])
             print((work / "INFO.md").read_text(encoding="utf-8"))
             print(f"WORKSPACE={work}")
+        elif command == "gemini-key":
+            from . import gemini_api
+            if args["delete"]:
+                gemini_api.delete()
+                print("Đã xóa Gemini API key khỏi máy này.")
+            else:
+                from getpass import getpass
+                print(f"Tạo key miễn phí tại {gemini_api.KEY_PAGE}")
+                try:
+                    key = getpass("Dán key rồi Enter (không hiện trên màn hình): ").strip()
+                    model = gemini_api.check_key(key)
+                except gemini_api.GeminiError as exc:
+                    raise AuditError(str(exc), 6) from exc
+                gemini_api.save(key, model)
+                print(f"Key dùng được với {model}. Chạy audit với --engine gemini.")
         elif command == "ai-guide":
             from .decompile import install_reading_guide
             try:
@@ -164,7 +181,7 @@ def main(argv=None):
                 from .engines import detect_engines
                 args["engine"] = detect_engines()["default"] or "none"
                 if args["engine"] == "none":
-                    print("Không tìm thấy Claude CLI hoặc Codex CLI: chỉ chạy kiểm tra tĩnh.", file=sys.stderr)
+                    print("Không tìm thấy Claude CLI, Codex CLI hoặc Gemini API key: chỉ chạy kiểm tra tĩnh.", file=sys.stderr)
             result = run(**args)
             output = Path(result["output"])
             if not quiet:

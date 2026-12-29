@@ -155,6 +155,7 @@ def run(target, *, rules=None, out=None, engine="codex", only=None, cache_dir=No
     if refresh_rule and refresh_rule not in {r.id for r in pack.rules}:
         raise AuditError(f"Không có rule: {refresh_rule}", 5)
     adapter = get_engine(engine) if isinstance(engine, str) else engine
+    workers = min(workers, getattr(adapter, "max_workers", MAX_WORKERS))
     identity, reusable = engine_identity(adapter)
     policy = policy_identity()
     strict = bool(getattr(adapter, "requires_claims", False))

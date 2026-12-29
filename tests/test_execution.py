@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import unittest
@@ -9,6 +10,8 @@ from apk_audit.contracts import AgentResult, Finding, Rule
 from apk_audit.engines import ReplayEngine
 from apk_audit import run
 from apk_audit.pipeline import normalize_usage
+sys.path.insert(0, str(Path(__file__).parent))  # also when run as tests.<module>
+from fake_cli import fake_cli, on_path
 
 
 class SchedulerTests(unittest.TestCase):
@@ -307,7 +310,7 @@ class CacheIdentityTests(unittest.TestCase):
         from apk_audit.cache_identity import engine_identity
         from apk_audit.claude_engine import ClaudeEngine
         with patch('apk_audit.cache_identity.cli_version',return_value='Claude 2'):
-            identity,reusable=engine_identity(ClaudeEngine())
+            identity,reusable=engine_identity(ClaudeEngine(model='sonnet'))
         self.assertTrue(reusable)
         self.assertEqual(identity['model'],'sonnet')
         self.assertEqual(identity['reasoning_effort'],'low')
@@ -316,11 +319,10 @@ class CacheIdentityTests(unittest.TestCase):
         import os
         from apk_audit.cache_identity import cli_version
         with tempfile.TemporaryDirectory() as tmp:
-            binary=Path(tmp)/'codex'
-            binary.write_text('#!/bin/sh\necho codex-fixture-v1\n'); binary.chmod(0o755)
-            with patch.dict(os.environ,{'PATH':tmp+':'+os.environ['PATH']}):
+            fake_cli(tmp,'codex','print("codex-fixture-v1")')
+            with patch.dict(os.environ,on_path(tmp)):
                 first=cli_version('codex')
-                binary.write_text('#!/bin/sh\necho codex-fixture-v2\n')
+                fake_cli(tmp,'codex','print("codex-fixture-v2")')
                 second=cli_version('codex')
             self.assertEqual(first,'codex-fixture-v1')
             self.assertEqual(second,'codex-fixture-v2')
