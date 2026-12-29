@@ -16,6 +16,7 @@ uv run apk-audit doctor                               # kiểm tra jadx, Java, c
 uv run apk-audit serve                                # web http://127.0.0.1:8765, kết quả ở out/web/
 uv run apk-audit audit <apk|workspace> --ads-scripts X.xlsx --checklist Y.xlsx --engine claude
 uv run apk-audit audit examples/workspace --engine none --out out/demo   # chạy tất định, không tốn token
+uv run apk-audit decompile <apk>                      # giải mã APK để đọc (dùng thay jadx-gui/jadx-mcp)
 uv run apk-audit rules check|list --rules rulepacks/default
 uv run apk-audit benchmark --quality                  # bộ ca claim tổng hợp offline, không gọi AI
 

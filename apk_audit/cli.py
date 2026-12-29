@@ -43,6 +43,12 @@ def parser():
     facts.add_argument("target")
     facts.add_argument("--rules", type=Path)
     facts.add_argument("--cache-dir", type=Path)
+    dec = sub.add_parser("decompile", help="Giải mã APK thành thư mục mã nguồn để người hoặc AI đọc (thay cho jadx-gui + MCP)")
+    dec.add_argument("target")
+    dec.add_argument("--out", type=Path, help="Thư mục chứa kết quả (mặc định ~/apk-decompiled)")
+    dec.add_argument("--name", help="Tên thư mục con (mặc định theo tên file)")
+    dec.add_argument("--force", action="store_true", help="Giải mã lại dù đã có kết quả")
+    sub.add_parser("ai-guide", help="Cài hướng dẫn đọc APK cho Claude/Codex CLI trên máy này")
     mcp = sub.add_parser("mcp", help="Chạy MCP stdio chỉ đọc")
     mcp.add_argument("--workspace", type=Path, required=True)
     rules = sub.add_parser("rules", help="Kiểm tra/liệt kê rule pack")
@@ -74,8 +80,12 @@ def parser():
     return result
 
 def main(argv=None):
+    # Piped output on Windows defaults to a legacy code page that cannot print Vietnamese.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = {"audit","facts","mcp","rules","doctor","ask","serve","benchmark","shortcut"}
+    commands = {"audit","facts","mcp","rules","doctor","ask","serve","benchmark","shortcut","decompile","ai-guide"}
     if argv and argv[0] not in commands and argv[0] not in {"-h","--help"}:
         argv.insert(0,"audit")
     args = vars(parser().parse_args(argv))
@@ -130,6 +140,18 @@ def main(argv=None):
             code = serve(port=args["port"], output_root=args["out"], rules=args["rules"], workers=args["workers"])
             if code:
                 return code
+        elif command == "decompile":
+            from .decompile import decompile
+            work = decompile(args["target"], args["out"], args["name"], args["force"])
+            print((work / "INFO.md").read_text(encoding="utf-8"))
+            print(f"WORKSPACE={work}")
+        elif command == "ai-guide":
+            from .decompile import install_reading_guide
+            try:
+                for path in install_reading_guide():
+                    print(f"Đã tạo: {path}")
+            except RuntimeError as exc:
+                raise AuditError(str(exc)) from exc
         elif command == "shortcut":
             from .launcher import create_shortcut
             for path in create_shortcut(args["desktop"]):

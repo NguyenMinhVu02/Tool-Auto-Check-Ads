@@ -334,6 +334,29 @@ def install_codex(log):
 
 INSTALLERS = {"java": install_java, "jadx": install_jadx, "node": install_node,
               "claude": install_claude, "codex": install_codex}
+# One installation at a time: the setup page and a running audit may both need JADX.
+INSTALL_LOCK = threading.Lock()
+
+
+def missing_decompiler():
+    """Which of Java/JADX this machine still lacks, in installation order."""
+    from .config import find_jadx
+    activate()
+    absent = {"java": (_java_version()[1] or 0) < JAVA_MAJOR, "jadx": not find_jadx()}
+    return [tool for tool, is_absent in absent.items() if is_absent]
+
+
+def ensure_decompiler(log):
+    """Install Java/JADX when missing and return what was installed."""
+    with INSTALL_LOCK:
+        tools = missing_decompiler()
+        for tool in tools:
+            log(f"Máy chưa có {tool}, đang tự cài...")
+            INSTALLERS[tool](log)
+        activate()
+    return tools
+
+
 LOGIN_COMMANDS = {"claude": ["claude"], "codex": ["codex", "login"]}
 
 
@@ -397,8 +420,13 @@ class SetupJobs:
     def _run(self, job_id):
         tool = self.jobs[job_id]["tool"]
         try:
-            self.installers[tool](lambda line: self._log(job_id, line))
-            activate()
+            with INSTALL_LOCK:
+                # An audit may have installed it while this job waited; replacing it could break that audit.
+                if tool in {"java", "jadx"} and tool not in missing_decompiler():
+                    self._log(job_id, f"Máy đã có {tool}, không cần cài lại.")
+                else:
+                    self.installers[tool](lambda line: self._log(job_id, line))
+                activate()
             self._log(job_id, "Hoàn tất.")
             state, error = "done", None
         except Exception as exc:  # noqa: BLE001 - shown to the user

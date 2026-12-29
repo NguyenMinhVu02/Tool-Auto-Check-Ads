@@ -36,6 +36,14 @@ class WebTests(unittest.TestCase):
         request = Request(self.base + path, data=body, headers=headers)
         return urlopen(request, timeout=5)
 
+    def test_reading_guide_is_installed_only_from_this_machine(self):
+        with patch("apk_audit.web.install_reading_guide", return_value=[Path("SKILL.md")]) as install:
+            with self.assertRaises(HTTPError) as caught:
+                self.request("/api/setup/reading-guide", b"", extra_headers={"Origin": "http://evil.example"})
+            self.assertEqual(caught.exception.code, 403)
+            install.assert_not_called()
+            self.assertEqual(json.load(self.request("/api/setup/reading-guide", b""))["paths"], ["SKILL.md"])
+
     def test_page_and_upload_report_flow(self):
         page = self.request("/").read()
         self.assertIn(b'id="root"', page)

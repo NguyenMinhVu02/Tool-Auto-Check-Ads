@@ -706,7 +706,7 @@ export default function App() {
         {!setupReady && page !== 'setup' && <Alert className="setup-banner" type="warning" showIcon message="Máy còn thiếu công cụ cần để kiểm tra" action={<Button size="small" type="primary" onClick={() => navigate('setup')}>Mở Thiết lập máy</Button>} />}
 
         {page === 'setup' && <>
-          <header className="page-header"><div><Text className="eyebrow">THIẾT LẬP MÁY</Text><Title level={2}>Công cụ cần cho APK Audit</Title><Text type="secondary">Kiểm tra máy đã có đủ Java, JADX và AI CLI chưa; thiếu thì bấm Cài.</Text></div></header>
+          <header className="page-header"><div><Text className="eyebrow">THIẾT LẬP MÁY</Text><Title level={2}>Công cụ cần cho APK Audit</Title><Text type="secondary">Java và JADX còn thiếu sẽ tự cài. Bạn chỉ cần chọn và đăng nhập 1 AI.</Text></div></header>
           <SetupPanel onReadyChange={handleSetup} />
           <UpdatePanel updater={updater} />
         </>}

@@ -1,12 +1,14 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
 from .config import find_jadx
 from .errors import AuditError
 from .fetch import validate_archive
+from .setup_tools import ensure_decompiler
 from .utils import digest_json, write_json
 
 
@@ -47,16 +49,36 @@ class WorkspaceHash:
             pass  # only an optimisation: the next audit hashes again
 
 
-def unpack(archive, cache_dir, refresh=False):
-    archive = Path(archive).resolve()
-    source = validate_archive(archive)
+def _jadx_version(jadx):
+    return subprocess.run([jadx, "--version"], capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+
+
+def ready_jadx():
+    """(path, version) of a JADX that starts; installs JADX/Java first when the machine lacks them."""
+    jadx = find_jadx()
+    if jadx:
+        try:
+            return jadx, _jadx_version(jadx)
+        except (OSError, subprocess.SubprocessError):
+            pass  # usually Java is missing or too old
+    try:
+        ensure_decompiler(lambda line: print(line, file=sys.stderr))
+    except Exception as exc:  # noqa: BLE001 - network, disk and checksum errors all end the same way
+        raise AuditError(f"Không tự cài được JADX/Java: {exc}. Kiểm tra mạng rồi chạy lại, "
+                         "hoặc mở Thiết lập máy và bấm Cài.", 4) from exc
     jadx = find_jadx()
     if not jadx:
         raise AuditError("Không tìm thấy jadx. Cài jadx rồi đặt JADX_PATH hoặc thêm vào PATH.", 4)
     try:
-        version = subprocess.run([jadx, "--version"], capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+        return jadx, _jadx_version(jadx)
     except (OSError, subprocess.SubprocessError) as exc:
         raise AuditError(f"Không chạy được jadx: {exc}", 4) from exc
+
+
+def unpack(archive, cache_dir, refresh=False):
+    archive = Path(archive).resolve()
+    source = validate_archive(archive)
+    jadx, version = ready_jadx()
     base = Path(cache_dir) / "workspaces" / source["sha256"]
     base.mkdir(parents=True, exist_ok=True)
     marker = base / "current.json"

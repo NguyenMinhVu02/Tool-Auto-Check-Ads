@@ -22,7 +22,7 @@ Tool chạy **trên máy của bạn**. APK, tài liệu và kết quả không 
    | Linux | `cai-dat-linux.sh` | Chuột phải → *Run as a Program* |
 
 3. Chờ 1–3 phút. Tool tạo biểu tượng **APK Audit** trên màn hình chính và tự mở trang web.
-4. Trên web, vào **Thiết lập máy**: bấm **Cài tất cả phần bắt buộc** (Java, JADX), rồi cài và **Đăng nhập** Claude CLI hoặc Codex CLI. Không cần quyền quản trị.
+4. Trên web, vào **Thiết lập máy**: Java và JADX còn thiếu sẽ tự cài; bạn chỉ cần cài và **Đăng nhập** Claude CLI hoặc Codex CLI. Không cần quyền quản trị.
 
 ## Dùng hằng ngày
 
@@ -60,6 +60,15 @@ Tool chạy **trên máy của bạn**. APK, tài liệu và kết quả không 
 
 Hai tùy chọn trên trang Kiểm tra (mặc định tắt, tốn thêm token): **Kiểm đầy đủ cho dev** (thêm Load/observe và Banner) và **Rà lỗi chéo giữa các luồng**.
 
+## Đọc code APK bằng Claude/Codex (tùy chọn)
+
+Dùng khi muốn hỏi về code của một APK, ví dụ "màn Splash tải quảng cáo thế nào?". Không cần mở jadx-gui hay cài jadx-mcp.
+
+1. **Thiết lập máy → Bật đọc APK bằng AI** (làm một lần; nếu chuyển thư mục cài tool thì bấm lại).
+2. Mở phiên Claude hoặc Codex mới, gửi đường dẫn file APK kèm câu hỏi.
+
+Mã giải mã nằm ở thư mục `apk-decompiled` trong thư mục người dùng, khoảng 150 MB mỗi APK; xóa bớt khi không cần. Nếu máy từng cài `jadx-mcp`, có thể gỡ để Claude/Codex nhẹ hơn: `claude mcp remove jadx-mcp -s user`, `codex mcp remove jadx-mcp`.
+
 ## Cập nhật
 
 Web tự kiểm tra bản mới khi mở. Có bản mới thì hiện thông báo, bấm **Cập nhật** là xong; tool tự khởi động lại và giữ nguyên kết quả cũ. Kiểm tra tay: **Thiết lập máy → Cập nhật tool → Kiểm tra cập nhật**.
@@ -90,6 +99,7 @@ uv sync --extra mcp                       # cài phụ thuộc
 uv run apk-audit serve --open             # web http://127.0.0.1:8765
 uv run apk-audit doctor                   # kiểm tra công cụ
 uv run apk-audit audit app.apk --ads-scripts ADS.xlsx --checklist working.xlsx
+uv run apk-audit decompile app.apk         # giải mã APK thành thư mục mã nguồn để đọc
 uv run apk-audit audit app.apk --engine none   # chỉ rule tự động, không tốn token
 uv run --extra mcp python -m unittest discover -s tests
 cd frontend && npm ci && npm run build    # build giao diện vào apk_audit/web_assets

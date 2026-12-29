@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, List, Space, Tag, Typography } from 'antd';
-import { setupSummary, toolStatus } from './setupStatus';
+import { autoInstallTools, setupSummary, toolStatus } from './setupStatus';
 
 const { Text, Paragraph } = Typography;
 const aiNames = { claude: 'Claude CLI', codex: 'Codex CLI' };
+let autoInstallTried = false; // once per page load: a failed download must not loop
 const statusTags = {
   ok: ['success', 'Đã có'],
   login: ['warning', 'Cần đăng nhập'],
@@ -23,6 +24,7 @@ export default function SetupPanel({ onReadyChange }) {
   const [error, setError] = useState('');
   const [job, setJob] = useState(null);
   const [queue, setQueue] = useState([]);
+  const [guide, setGuide] = useState(null);
   const timerRef = useRef(null);
 
   const refresh = useCallback(async () => {
@@ -57,11 +59,15 @@ export default function SetupPanel({ onReadyChange }) {
 
   const install = useCallback(async (tool) => {
     setError('');
+    // Mark it running before the request: otherwise the queue starts the next tool too early and the server rejects it.
+    setJob({ tool, state: 'running', log: [] });
     try {
       const { id } = await readJson(await fetch(`/api/setup/install/${tool}`, { method: 'POST' }));
       setJob({ id, tool, state: 'running', log: [] });
       poll(id);
     } catch (cause) {
+      setQueue([]);
+      setJob(null);
       setError(cause.message);
     }
   }, [poll]);
@@ -75,12 +81,29 @@ export default function SetupPanel({ onReadyChange }) {
     install(next);
   }, [queue, job, install]);
 
+  useEffect(() => {
+    const tools = autoInstallTools(status);
+    if (autoInstallTried || !tools.length) return;
+    autoInstallTried = true;
+    setQueue(tools);
+  }, [status]);
+
   const login = async (tool) => {
     setError('');
     try {
       await readJson(await fetch(`/api/setup/login/${tool}`, { method: 'POST' }));
     } catch (cause) {
       setError(cause.message);
+    }
+  };
+
+  const installGuide = async () => {
+    setGuide(null);
+    try {
+      const { paths } = await readJson(await fetch('/api/setup/reading-guide', { method: 'POST' }));
+      setGuide({ type: 'success', message: 'Đã bật. Mở phiên Claude/Codex mới rồi gửi đường dẫn file APK kèm câu hỏi.', description: paths.join(', ') });
+    } catch (cause) {
+      setGuide({ type: 'error', message: cause.message });
     }
   };
 
@@ -92,7 +115,7 @@ export default function SetupPanel({ onReadyChange }) {
       <Tag color={summary.ready ? 'success' : 'warning'}>{summary.ready ? 'Sẵn sàng' : 'Còn thiếu công cụ'}</Tag>
       <Button onClick={refresh} loading={loading} disabled={running}>Kiểm tra lại</Button>
     </Space>}>
-      <Paragraph type="secondary">Tool cần Java, JADX và ít nhất một AI CLI (Claude hoặc Codex). Bấm Cài để tự tải về máy, không cần quyền quản trị. Công cụ được lưu tại <Text code>{status?.tools_dir || '...'}</Text>.</Paragraph>
+      <Paragraph type="secondary">Tool cần Java, JADX và ít nhất một AI CLI (Claude hoặc Codex). Java và JADX còn thiếu sẽ tự cài; AI CLI thì bấm Cài rồi đăng nhập. Không cần quyền quản trị. Công cụ được lưu tại <Text code>{status?.tools_dir || '...'}</Text>.</Paragraph>
       {summary.missingRequired.length > 0 && <Button type="primary" disabled={running} onClick={() => setQueue(summary.installAll)} style={{ marginBottom: 12 }}>Cài tất cả phần bắt buộc</Button>}
       {status && summary.aiMissing && <Alert type="error" showIcon style={{ marginBottom: 12 }}
         message="Máy chưa có AI: cần cài ít nhất 1 loại trước khi kiểm tra"
@@ -123,6 +146,12 @@ export default function SetupPanel({ onReadyChange }) {
         {job.state === 'error' && <Alert type="error" showIcon message={job.error} description="Kiểm tra kết nối mạng rồi bấm Cài lại. Nếu vẫn lỗi, gửi đoạn log trên cho dev." />}
       </div>}
       {summary.needsLoginHint && <Alert type="info" showIcon message="Sau khi bấm Đăng nhập, làm theo hướng dẫn trong cửa sổ vừa mở (trình duyệt sẽ hỏi xác nhận tài khoản). Xong thì quay lại đây bấm Kiểm tra lại." />}
+      <div className="setup-guide">
+        <Text strong>Đọc APK bằng Claude/Codex (tùy chọn)</Text>
+        <Paragraph type="secondary">Thêm hướng dẫn vào Claude/Codex trên máy này để hỏi về code của một APK, không cần mở jadx-gui hay cài MCP. Việc kiểm tra ads không cần bước này.</Paragraph>
+        <Button onClick={installGuide} disabled={!status || summary.aiMissing}>Bật đọc APK bằng AI</Button>
+        {guide && <Alert showIcon {...guide} style={{ marginTop: 12 }} />}
+      </div>
     </Card>
   );
 }

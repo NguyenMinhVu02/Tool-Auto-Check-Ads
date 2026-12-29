@@ -19,6 +19,11 @@ export function setupSummary(status) {
   };
 }
 
+// Java and JADX need no choice or login, so the setup page installs them by itself.
+export function autoInstallTools(status) {
+  return (status?.items || []).filter((item) => item.required && !item.installed).map((item) => item.id);
+}
+
 // Audits need one AI CLI: say so before the user uploads an APK, not after it fails.
 export function aiGate(engines, loading) {
   const ready = (engines || []).some((item) => item.installed);

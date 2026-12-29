@@ -167,6 +167,7 @@ body{background:radial-gradient(1200px 600px at 15% -10%,#16294d 0%,transparent 
 
 .setup-card { margin-bottom: 20px; }
 .setup-log { margin-top: 12px; }
+.setup-guide { margin-top: 16px; }
 .setup-log pre { max-height: 220px; overflow: auto; background: #070c17; color: #cfdcf0; padding: 8px 10px; border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 
 .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:28px;padding:10px clamp(16px,4vw,48px);background:rgba(7,12,23,.92);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid #1c2a44;box-shadow:0 2px 14px #00000066}

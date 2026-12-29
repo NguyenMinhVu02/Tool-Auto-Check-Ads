@@ -19,6 +19,7 @@ from .report_html import ids_csv, render_html
 from .errors import AuditError
 from .engines import detect_engines
 from . import setup_tools
+from .decompile import install_reading_guide
 from .execution import MAX_WORKERS, valid_workers
 from .pipeline import run
 from .utils import write_json
@@ -520,6 +521,15 @@ def make_handler(jobs, setup_jobs=None, updater=None):
                 except ValueError as exc:
                     self._json(400, {"error": str(exc)})
                 except RuntimeError as exc:
+                    self._json(409, {"error": str(exc)})
+                return
+            if route == "/api/setup/reading-guide":
+                if not self._local_origin():
+                    self._json(403, {"error": "Chỉ cho phép thao tác cài đặt từ chính máy này"})
+                    return
+                try:
+                    self._json(200, {"paths": [str(path) for path in install_reading_guide()]})
+                except (RuntimeError, OSError) as exc:
                     self._json(409, {"error": str(exc)})
                 return
             if len(parts) == 4 and parts[:2] == ["api", "setup"] and parts[2] in {"install", "login"}:

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aiGate, setupSummary, toolStatus } from './setupStatus.js';
+import { aiGate, autoInstallTools, setupSummary, toolStatus } from './setupStatus.js';
 
 test('aiGate blocks the audit before it starts when no AI CLI is installed', () => {
   const blocked = aiGate([], false);
@@ -49,4 +49,15 @@ test('setupSummary skips AI install when one AI CLI exists', () => {
   ] });
   assert.deepEqual(summary.installAll, []);
   assert.equal(summary.needsLoginHint, false);
+});
+
+test('autoInstallTools installs Java and JADX without a click, but never picks an AI', () => {
+  const status = { items: [
+    { id: 'java', required: true, installed: false },
+    { id: 'jadx', required: true, installed: false },
+    { id: 'claude', ai: true, installed: false },
+  ] };
+  assert.deepEqual(autoInstallTools(status), ['java', 'jadx']);
+  assert.deepEqual(autoInstallTools({ items: [{ id: 'jadx', required: true, installed: true }] }), []);
+  assert.deepEqual(autoInstallTools(null), []);
 });
